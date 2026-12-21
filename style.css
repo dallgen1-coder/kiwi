@@ -231,3 +231,258 @@ p, li, label, h1, h2, h3, h4 { text-wrap: pretty; }
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+/* =========================================================================
+ * 키위루틴 (KiwiRoutine) — 골드키위 진화안 (GOLD KIWI VER. 2 · 단색 막대)
+ * -------------------------------------------------------------------------
+ * 1) 1번 주요 글자색(#142F10 / #2B4724 / #4E6445)만 확정 적용
+ * 2) 2번 전체 배경·neutral-*·기본 포인트 팔레트는 그대로 유지
+ * 3) 달성도 창만 A안 흰색 카드 분리 + 두꺼운 트랙 + 단색 골드키위 스케일
+ *    (그라데이션 제거: 달성도에 따른 키위 색상과 완전히 통일된 단색 채움)
+ *    - 0~30%: #266B12 (풋풋한 그린키위)
+ *    - 50%:   #9CB825 (올리브 옐로우그린)
+ *    - 75%:   #E2C200 (라이트 골드키위)
+ *    - 100%:  #FFD400 (황금빛 골드키위)
+ * ========================================================================= */
+
+:root {
+  /* 골드키위 진화 토큰 (주황기 없는 맑은 황금빛 · 단색 통일) */
+  --kw-stage-start: #266B12;
+  --kw-stage-mid: #9CB825;
+  --kw-stage-ripe: #E2C200;
+  --kw-stage-gold: #FFD400;
+  --kw-stage-gold-edge: #C9A000;
+
+  /* 가독성 확보용 100% 딥골드 텍스트 & 크림 뱃지 (WCAG AA/AAA 충족) */
+  --kw-gold-text: #8A6200;        /* #FFFFFF 위 5.49:1 */
+  --kw-gold-badge-bg: #FFF8D6;
+  --kw-gold-badge-border: #E5B800;
+  --kw-gold-badge-text: #6B4E00;  /* #FFF8D6 위 7.24:1 */
+
+  /* A안 달성도 카드 & 트랙 전용 (전역 배경 변수 미변경) */
+  --kw-progress-surface: #FFFFFF;
+  --kw-progress-border: rgba(20, 47, 16, 0.16);
+  --kw-progress-shadow: 0 2px 10px rgba(20, 47, 16, 0.06);
+  --kw-track-bg: #E8EFE0;
+  --kw-track-border: rgba(20, 47, 16, 0.10);
+  --kw-track-shadow: inset 0 1px 2px rgba(20, 47, 16, 0.14);
+}
+
+/* ===== 1. 주요 글자색(1번)만 치환 (2번 배경·neutral-* 미변경) ===== */
+.text-\[\#1E3E18\] {
+  color: var(--text-primary) !important;
+}
+.text-\[\#496240\] {
+  color: var(--text-secondary) !important;
+}
+.text-\[\#7C9172\] {
+  color: var(--text-tertiary) !important;
+}
+
+/* ===== 2. A안 흰색 달성도 카드 분리 (홈 / 2분할 / 팀원 / 프로필 모달) ===== */
+#solo-progress-box,
+#split-group-progress-box > div {
+  background-color: var(--kw-progress-surface) !important;
+  border: 1px solid var(--kw-progress-border) !important;
+  box-shadow: var(--kw-progress-shadow) !important;
+  transition: border-color 360ms ease, box-shadow 360ms ease, background-color 360ms ease;
+}
+
+#solo-progress-box[data-kiwi-complete="true"],
+#split-group-progress-box > div[data-kiwi-complete="true"],
+[id^="peer-card-"][data-kiwi-complete="true"] {
+  border-color: var(--kw-gold-badge-border) !important;
+  box-shadow: 0 3px 14px rgba(229, 184, 0, 0.22) !important;
+}
+
+/* 홈 왼쪽 기존 키위 아이콘 배지 (크기·위치 그대로 유지) */
+#dashboard-target-badge {
+  transition: background-color 480ms ease, border-color 480ms ease, box-shadow 480ms ease;
+}
+#solo-progress-box[data-kiwi-complete="true"] #dashboard-target-badge {
+  background-color: var(--kw-gold-badge-bg) !important;
+  border-color: var(--kw-gold-badge-border) !important;
+  box-shadow: 0 0 12px rgba(255, 212, 0, 0.45);
+}
+
+/* 그룹 2분할 카드 텍스트 크기·가독성 보강 */
+#split-my-pct,
+#split-group-pct {
+  font-size: 1.375rem;
+  line-height: 1.1;
+  transition: color 360ms ease;
+}
+#split-my-status,
+#split-group-status {
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+
+/* 팀원 리스트 카드 & 프로필 모달 달성도 박스 */
+[id^="peer-card-"] {
+  background-color: var(--kw-progress-surface);
+  border-color: var(--kw-progress-border);
+  box-shadow: 0 1px 6px rgba(20, 47, 16, 0.05);
+  transition: border-color 360ms ease, box-shadow 360ms ease;
+}
+#peer-profile-modal .bg-\[\#F6FAF0\].rounded-2xl {
+  background-color: var(--kw-progress-surface) !important;
+  border: 1px solid var(--kw-progress-border) !important;
+  box-shadow: var(--kw-progress-shadow) !important;
+}
+
+/* ===== 3. 진행 트랙 두께·윤곽 강화 (p-0.5 제거로 실효 높이 확보) ===== */
+#solo-progress-box .kiwi-track {
+  height: 12px !important;
+  padding: 0 !important;
+  background-color: var(--kw-track-bg) !important;
+  border: 1px solid var(--kw-track-border);
+  box-shadow: var(--kw-track-shadow);
+  overflow: hidden;
+}
+#split-group-progress-box .kiwi-track {
+  height: 10px !important;
+  padding: 0 !important;
+  background-color: var(--kw-track-bg) !important;
+  border: 1px solid var(--kw-track-border);
+  box-shadow: var(--kw-track-shadow);
+  overflow: hidden;
+}
+[id^="peer-card-"] > div.rounded-full.overflow-hidden,
+#peer-profile-modal div.rounded-full.overflow-hidden.h-1\.5 {
+  height: 8px !important;
+  padding: 0 !important;
+  background-color: var(--kw-track-bg) !important;
+  border: 1px solid var(--kw-track-border);
+  box-shadow: var(--kw-track-shadow);
+}
+
+/* 진행 막대: 그라데이션·쉬머 완전 제거, 키위 색상과 통일된 단색 채움 */
+#my-progress-bar,
+#split-my-bar,
+#split-group-bar,
+#peer-modal-progress-bar,
+[id^="peer-card-"] > div.rounded-full.overflow-hidden > div {
+  background-image: none !important;
+  animation: none !important;
+  transition: width 520ms cubic-bezier(0.22, 1, 0.36, 1),
+              background-color 480ms ease,
+              box-shadow 480ms ease !important;
+}
+
+/* 기존 .mint-shimmer-bar가 클래스에 남아 있어도 단색 유지 */
+#my-progress-bar.mint-shimmer-bar,
+#split-my-bar.mint-shimmer-bar {
+  background-image: none !important;
+  animation: none !important;
+}
+
+/* 100% 완주 단색 골드 막대 (그라데이션 없음, 또렷한 황금 테두리로 시인성 확보) */
+.kiwi-gold-bar-100 {
+  background-color: var(--kw-stage-gold) !important;
+  background-image: none !important;
+  animation: none !important;
+  box-shadow: inset 0 0 0 1px rgba(181, 134, 0, 0.42) !important;
+}
+
+.kiwi-gold-text-100 {
+  color: var(--kw-gold-text) !important;
+}
+
+.kiwi-gold-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background-color: var(--kw-gold-badge-bg) !important;
+  border: 1px solid var(--kw-gold-badge-border) !important;
+  color: var(--kw-gold-badge-text) !important;
+  font-weight: 800 !important;
+  border-radius: 9999px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+
+/* ===== 4. 100% 완주 키위 스파클 모션 (막대는 차분한 단색 유지) ===== */
+@keyframes kiwiSparklePulse {
+  0%, 100% { opacity: 0.72; transform: scale(0.95); }
+  50% { opacity: 1; transform: scale(1.08); }
+}
+
+/* 홈 진행 바 + 고정 위치 동적 키위 래퍼 */
+.kiwi-solo-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: relative;
+}
+.kiwi-solo-track-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding-top: 19px;
+}
+.kiwi-floating-pct {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.1;
+  padding: 2px 6px;
+  border-radius: 9999px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: nowrap;
+  transition: left 520ms cubic-bezier(0.22, 1, 0.36, 1),
+              background-color 360ms ease,
+              color 360ms ease,
+              border-color 360ms ease;
+}
+
+/* 고정 위치 동적 키위 아이콘 (크기·자리 이동 없음, 색상만 진화) */
+.kiwi-dyn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 0;
+  transition: filter 480ms ease;
+}
+.kiwi-dyn-icon[data-kiwi-complete="true"] {
+  filter: drop-shadow(0 0 6px rgba(255, 212, 0, 0.65));
+}
+.kiwi-dyn-icon svg {
+  display: block;
+}
+.kiwi-sparkles-active {
+  transform-origin: center;
+  animation: kiwiSparklePulse 1.8s ease-in-out infinite;
+}
+
+/* ===== 5. 리포트 탭 & 35일 잔디 윤곽 보강 ===== */
+#tab-report .surface-card strong {
+  color: var(--text-primary);
+}
+#badge-card-1d.opacity-45,
+#badge-card-3d.opacity-45,
+#badge-card-7d.opacity-45 {
+  opacity: 0.65 !important;
+}
+#monthly-heatmap > * {
+  box-shadow: inset 0 0 0 1px rgba(20, 47, 16, 0.12);
+}
+
+/* 접근성: 움직임 줄이기 설정 존중 */
+@media (prefers-reduced-motion: reduce) {
+  .kiwi-sparkles-active {
+    animation: none !important;
+  }
+  #my-progress-bar,
+  #split-my-bar,
+  #split-group-bar,
+  #peer-modal-progress-bar,
+  .kiwi-floating-pct,
+  [id^="peer-card-"] > div.rounded-full.overflow-hidden > div {
+    transition: none !important;
+  }
+}

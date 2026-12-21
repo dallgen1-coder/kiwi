@@ -361,11 +361,15 @@ function renderPeerRoutineDetails(target, overrideItems = null) {
     || [];
 
   if (!items || items.length === 0) {
-    if (countEl) countEl.textContent = target.status_text ? '' : '0개';
+    const { done: myDone, total: myTotal } = typeof calcMyProgress === 'function' ? calcMyProgress() : { done: 0, total: 0 };
+    const safeStatusText = typeof getEffectiveMemberStatusText === 'function'
+      ? getEffectiveMemberStatusText(target, myDone, myTotal)
+      : (target.status_text || '');
+    if (countEl) countEl.textContent = safeStatusText ? '' : '0개';
     listEl.innerHTML = `
       <div class="bg-white rounded-xl p-2.5 border border-black/[0.06] text-[11px] text-[#496240] text-center">
         상대방이 아직 오늘 루틴을 공유하지 않았어요. 
-        <span class="text-[10px] text-[#7C9172]">(${escapeHtml(target.status_text || '목표 루틴 대기 중')})</span>
+        <span class="text-[10px] text-[#7C9172]">(${escapeHtml(safeStatusText || '목표 루틴 대기 중')})</span>
       </div>
     `;
     return;
@@ -444,12 +448,16 @@ function openPeerProfileModal(memberIdOrNick) {
   const nickEl = document.getElementById('peer-modal-nickname');
   if (nickEl) nickEl.textContent = target.nickname;
 
-  const cleanBio = (target.status_text || '').replace(/^💬\s*/, '');
+  const { pct: myCurPct, done: myDone, total: myTotal } = typeof calcMyProgress === 'function' ? calcMyProgress() : { pct: 0, done: 0, total: 0 };
+  const rawStatus = typeof getEffectiveMemberStatusText === 'function'
+    ? getEffectiveMemberStatusText(target, myDone, myTotal)
+    : (target.status_text || '');
+  const cleanBio = rawStatus.replace(/^💬\s*/, '');
   const bioEl = document.getElementById('peer-modal-bio');
   if (bioEl) bioEl.textContent = cleanBio || '함께 루틴 실천 중! 🔥';
 
   const pct = typeof getEffectiveMemberTodayProgress === 'function'
-    ? getEffectiveMemberTodayProgress(target, 0)
+    ? getEffectiveMemberTodayProgress(target, myCurPct)
     : (Number(target.progress) || 0);
   const progTextEl = document.getElementById('peer-modal-progress-text');
   const progBarEl = document.getElementById('peer-modal-progress-bar');
@@ -697,7 +705,11 @@ async function sendCheerFromPeerModal() {
   if (!selectedPeerMember) return;
   const peer = selectedPeerMember;
   closePeerProfileModal();
-  const type = (Number(peer.progress) || 0) >= 67 ? 'cheer' : 'poke';
+  const { pct: myCurPct } = typeof calcMyProgress === 'function' ? calcMyProgress() : { pct: 0 };
+  const peerPct = typeof getEffectiveMemberTodayProgress === 'function'
+    ? getEffectiveMemberTodayProgress(peer, myCurPct)
+    : (Number(peer.progress) || 0);
+  const type = peerPct >= 67 ? 'cheer' : 'poke';
   if (typeof triggerPeerAction === 'function') {
     await triggerPeerAction(peer.id, peer.nickname, type);
   }
@@ -848,13 +860,17 @@ function renderFriendsListModal() {
     `;
     return;
   }
+  const { pct: myCurPct } = typeof calcMyProgress === 'function' ? calcMyProgress() : { pct: 0 };
   container.innerHTML = friendsList.map(f => {
     const activeMember = membersList.find(m => m.nickname === f.nickname);
     const liveAvatar = activeMember ? activeMember.avatar : f.avatar;
+    const activeProg = activeMember
+      ? (typeof getEffectiveMemberTodayProgress === 'function' ? getEffectiveMemberTodayProgress(activeMember, myCurPct) : (Number(activeMember.progress) || 0))
+      : 0;
     const msgs = dmMessages[f.nickname] || [];
     const lastMsgText = msgs.length > 0
       ? `💬 ${msgs[msgs.length - 1].text}`
-      : (activeMember ? `🟢 방 참여중 · ${activeMember.progress}%` : (f.bio || '1:1 메시지 가능'));
+      : (activeMember ? `🟢 방 참여중 · ${activeProg}%` : (f.bio || '1:1 메시지 가능'));
     const safeNickArg = safeSocialInlineArg(f.nickname);
     return `
       <div class="p-2.5 rounded-2xl bg-[#F6FAF0] border border-black/[0.06] flex items-center justify-between gap-2">

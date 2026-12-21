@@ -439,7 +439,7 @@ function getEffectiveMemberTodayProgress(m, myCurPct) {
   }
 
   // 2) DB 기록이 오늘 갱신된 것이 아니면 오늘 달성률은 0 (어제 값이 남지 않도록)
-  const rawDate = m.updated_date || m.updated_at;
+  const rawDate = m.updated_date || m.updated_at || m.created_at;
   if (rawDate && toLocalDateStr(rawDate) < today) return 0;
 
   // 3) 모든 저장 경로에서 함께 갱신되는 progress 값을 우선 사용 → 인증 취소 시 달성률이 정상적으로 내려감
@@ -458,6 +458,53 @@ function getEffectiveMemberTodayProgress(m, myCurPct) {
     return Math.min(100, Math.round((Number(last[1]) / Number(last[2])) * 100));
   }
   return 0;
+}
+
+function extractMemberBioPrefix(statusText) {
+  const raw = String(statusText || '').trim();
+  if (!raw) return '';
+  // 끝부분의 "· 4/4 루틴 완료" 또는 "4/4 완료" 패턴만 제거해 한 줄 각오 보존
+  const cleaned = raw.replace(/\s*·?\s*\d+\s*\/\s*\d+\s*(?:루틴\s*)?완료\s*$/, '').trim();
+  return cleaned ? `${cleaned} · ` : '';
+}
+
+function extractMemberTotalCount(m, fallbackTotal = 0) {
+  const colTotal = Number(m?.total_count);
+  if (Number.isFinite(colTotal) && colTotal > 0) return colTotal;
+  const matches = [...String(m?.status_text || '').matchAll(/(\d+)\s*\/\s*(\d+)\s*(?:루틴\s*)?완료/g)];
+  const last = matches[matches.length - 1];
+  if (last && Number(last[2]) > 0) return Number(last[2]);
+  return fallbackTotal;
+}
+
+function getEffectiveMemberStatusText(m, myCurDone, myCurTotal) {
+  const isMe = m.id === currentMember.id || m.nickname === currentMember.nickname;
+  if (isMe) {
+    const myBio = currentMember.bio ? `💬 ${currentMember.bio} · ` : '';
+    return `${myBio}${myCurDone}/${myCurTotal} 루틴 완료`;
+  }
+
+  const bioPrefix = extractMemberBioPrefix(m.status_text);
+
+  // 1) 오늘 날짜 실시간 broadcast 스냅샷이 있으면 우선 사용
+  const cachedSnap = getMemberRoutineCache(m.nickname);
+  if (Array.isArray(cachedSnap) && cachedSnap.length > 0) {
+    const doneCnt = cachedSnap.filter(r => Boolean(r.completed)).length;
+    return `${bioPrefix}${doneCnt}/${cachedSnap.length} 루틴 완료`;
+  }
+
+  // 2) 마지막 기록이 오늘보다 이전이면 완료 개수는 0, 고정 방이면 분모도 방 공통 루틴 수로 통일
+  const today = getTodayStr();
+  const rawDate = m.updated_date || m.updated_at || m.created_at;
+  const isStale = Boolean(rawDate && toLocalDateStr(rawDate) < today);
+  if (isStale) {
+    const displayTotal = isViewingFixedGroupRoom()
+      ? myCurTotal
+      : extractMemberTotalCount(m, 0);
+    return `${bioPrefix}0/${displayTotal} 루틴 완료`;
+  }
+
+  return m.status_text || '';
 }
 
 function calcMyProgress() {
@@ -638,16 +685,23 @@ function renderTodayRoutines() {
     const myIdx = membersList.findIndex(m => m.id === currentMember.id || m.nickname === currentMember.nickname);
     const bioPrefix = currentMember.bio ? `💬 ${currentMember.bio} · ` : '';
     const statusText = `${bioPrefix}${done}/${total} 루틴 완료`;
+    const nowIso = new Date().toISOString();
     if (myIdx >= 0) {
       membersList[myIdx].progress = pct;
+      membersList[myIdx].completed_count = done;
+      membersList[myIdx].total_count = total;
       membersList[myIdx].status_text = statusText;
+      membersList[myIdx].updated_at = nowIso;
     } else {
       membersList.unshift({
         id: currentMember.id || 'local-me',
         nickname: currentMember.nickname || '게스트',
         avatar: getEncodedAvatarValue(),
         progress: pct,
-        status_text: statusText
+        completed_count: done,
+        total_count: total,
+        status_text: statusText,
+        updated_at: nowIso
       });
     }
     renderGroupMembers(); // 내부에서 분할 대시보드·그룹 잔디까지 한 번에 갱신
@@ -685,7 +739,8 @@ function renderGroupMembers() {
   const { pct: myCurPct, done: myCurDone, total: myCurTotal } = calcMyProgress();
   const syncedMembers = membersList.map(m => ({
     ...m,
-    progress: getEffectiveMemberTodayProgress(m, myCurPct)
+    progress: getEffectiveMemberTodayProgress(m, myCurPct),
+    status_text: getEffectiveMemberStatusText(m, myCurDone, myCurTotal)
   }));
   const finishersCount = syncedMembers.filter(m => m.progress >= 100).length;
   const avgPct = syncedMembers.length === 0

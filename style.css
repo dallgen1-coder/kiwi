@@ -1,0 +1,233 @@
+/* 키위루틴 (KiwiRoutine) — 밝은 연키위 단색(#EBF6DC) 클린 테마 */
+:root {
+  --bg-canvas: #F6FAF0;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #EBF6DC;
+  --bg-kiwi-card: #EBF6DC;
+  --bg-kiwi-inner: #DCEFC4;
+  --bg-kiwi-track: #CBE3AC;
+  --border-kiwi: #C8E2AA;
+  --border-kiwi-inner: #C2DEA2;
+  --text-primary: #142F10;
+  --text-secondary: #2B4724;
+  --text-tertiary: #4E6445;
+  --border-hairline: rgba(30, 62, 24, 0.09);
+  --accent: #266B12;
+  --accent-hover: #1B500B;
+  --accent-soft: rgba(38, 107, 18, 0.14);
+  --kiwi-lime: #78C83E;
+  --kiwi-soft: #EBF6DC;
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+}
+html {
+  background-color: #EBF6DC;
+}
+html.app-ready {
+  background-color: #F6FAF0;
+}
+html, body {
+  width: 100%;
+  height: 100%;
+  min-height: 100vh;
+  min-height: 100lvh;
+  overflow: hidden;
+}
+@media (min-width: 640px) {
+  html, html.app-ready, body {
+    background-color: #DFEFCA;
+    overflow: auto;
+  }
+}
+body {
+  font-family: 'Inter', 'Pretendard Variable', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  color: var(--text-primary);
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  letter-spacing: -0.02em;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+}
+.font-mono {
+  font-family: 'JetBrains Mono', monospace !important;
+  letter-spacing: 0.02em;
+}
+.readable-copy {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  line-height: 1.5;
+}
+.safe-top-splash {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 1.25rem);
+}
+.safe-top-header {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 0.75rem);
+}
+@media (min-width: 640px) {
+  .safe-top-splash {
+    padding-top: 3.5rem;
+  }
+  .safe-top-header {
+    padding-top: 0.75rem;
+  }
+}
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+.grain-overlay {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
+  opacity: 0.012;
+}
+.app-shell {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+}
+.kiwi-hero-card {
+  background-color: var(--bg-kiwi-card);
+  border: 1px solid var(--border-kiwi);
+  color: var(--text-primary);
+  box-shadow: 0 3px 14px rgba(30, 62, 24, 0.06);
+}
+.kiwi-inner-box {
+  background-color: var(--bg-kiwi-inner);
+  border: 1px solid var(--border-kiwi-inner);
+}
+.kiwi-track {
+  background-color: var(--bg-kiwi-track);
+}
+.surface-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  box-shadow: 0 2px 10px rgba(30, 62, 24, 0.03);
+}
+.routine-card {
+  background-color: var(--bg-surface);
+  border: 1px solid rgba(30, 62, 24, 0.09);
+  box-shadow: 0 1px 6px rgba(30, 62, 24, 0.04);
+  transition: transform 0.16s var(--ease-spring), border-color 0.16s, background-color 0.16s, opacity 0.16s;
+}
+.routine-card-done {
+  background-color: rgba(235, 246, 220, 0.78);
+  border: 1px solid rgba(30, 62, 24, 0.07);
+  opacity: 0.82;
+}
+.accent-btn {
+  background-color: var(--accent);
+  color: #FFFFFF;
+  transition: transform 0.2s var(--ease-spring), background-color 0.2s;
+}
+.accent-btn:hover { background-color: var(--accent-hover); }
+.accent-btn:active { transform: scale(0.96); }
+.accent-btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+.primary-dark-btn {
+  background-color: #1E3E18;
+  color: #FFFFFF;
+  transition: transform 0.2s var(--ease-spring), background-color 0.2s;
+}
+.primary-dark-btn:hover { background-color: #2B5222; }
+.primary-dark-btn:active { transform: scale(0.96); }
+.accent-text { color: var(--accent); }
+.accent-soft-bg { background-color: var(--accent-soft); color: #1A4B0B; }
+.liquid-glass-dock {
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(30, 62, 24, 0.09);
+  box-shadow: 0 12px 32px rgba(30, 62, 24, 0.09);
+}
+@keyframes pokeShake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-5px) rotate(-2deg); }
+  75% { transform: translateX(5px) rotate(2deg); }
+}
+.animate-poke { animation: pokeShake 0.4s var(--ease-spring); }
+@keyframes popIn {
+  0% { transform: scale(0.94); opacity: 0; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.animate-pop { animation: popIn 0.25s var(--ease-spring) forwards; }
+@keyframes splashBarFill {
+  0% { width: 0%; }
+  65% { width: 82%; }
+  100% { width: 100%; }
+}
+.splash-progress-fill {
+  animation: splashBarFill 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes splashPulseFloat {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(-4px) scale(1.03); }
+}
+.splash-logo-float {
+  animation: splashPulseFloat 1.8s ease-in-out infinite;
+}
+@keyframes kiwiHarvestBounce {
+  0% { transform: scale(1) rotate(0deg); }
+  35% { transform: scale(1.2) rotate(-8deg); }
+  65% { transform: scale(0.95) rotate(5deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+.animate-kiwi-harvest,
+.animate-bullseye {
+  animation: kiwiHarvestBounce 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes progressShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.mint-shimmer-bar {
+  background: linear-gradient(90deg, #327D1A 0%, #68BC32 50%, #327D1A 100%);
+  background-size: 200% 100%;
+  animation: progressShimmer 2.4s linear infinite;
+}
+@keyframes confettiDrop {
+  0% { transform: translateY(-10px) rotate(0deg) scale(1); opacity: 1; }
+  100% { transform: translateY(150px) rotate(540deg) scale(0.7); opacity: 0; }
+}
+.confetti-piece {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  pointer-events: none;
+  animation: confettiDrop 1.2s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+}
+/* ===== 버튼 상태 클래스 정리 ===== */
+.primary-dark-btn:disabled,
+button:disabled.primary-dark-btn {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+button:disabled { cursor: not-allowed; }
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #327D1A;
+  outline-offset: 2px;
+}
+/* ===== 모달 층위 기준 =====
+   z-30 일반 모달 · z-40 방 관리/로그인/초대 시트 · z-[45] 초대코드 감지
+   z-50 확인 모달(삭제·강퇴·위임·충돌 조정) · z-[60] PLUS 안내(다른 모달 위에서 열림) · z-[70] 토스트 */
+@media (prefers-reduced-motion: reduce) {
+  .animate-pop, .animate-poke, .animate-bullseye, .animate-kiwi-harvest,
+  .splash-logo-float, .mint-shimmer-bar, .confetti-piece {
+    animation: none !important;
+  }
+}
+/* ===== 문장 가독성: 칸을 넘기거나 어색하게 끊기지 않도록 자연스러운 줄바꿈 ===== */
+.text-balance { text-wrap: balance; }
+.text-pretty { text-wrap: pretty; }
+p, li, label, h1, h2, h3, h4 { text-wrap: pretty; }
+.break-keep { word-break: keep-all; overflow-wrap: anywhere; }
+.line-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

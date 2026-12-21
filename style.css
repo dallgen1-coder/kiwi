@@ -491,3 +491,9 @@ p, li, label, h1, h2, h3, h4 { text-wrap: pretty; }
 #split-group-status {
   display: none !important;
 }
+#split-group-progress-box > div > div:nth-child(2) > div {
+  display: flex !important;
+  width: 100% !important;
+  justify-content: space-between !important;
+  align-items: center !important;
+}

@@ -762,8 +762,7 @@ function renderGroupMembers() {
     const safeMemberIdArg = safeRoutineInlineArg(m.id);
     const safeMemberNickArg = safeRoutineInlineArg(m.nickname);
     const kickBtnHtml = (amIHost && !isMe)
-      ? `<button onclick="openTransferHostConfirmModal('${safeMemberNickArg}')" class="w-7 h-7 bg-[#EBF6DC] hover:bg-[#DCEFC4] text-[#142F10] border border-[#C8E2AA] text-xs rounded-xl flex items-center justify-center transition" title="이 멤버에게 방장 위임" aria-label="방장 위임">👑</button>
-         <button onclick="kickMemberFromRoom('${safeMemberIdArg}', '${safeMemberNickArg}')" class="w-7 h-7 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-extrabold rounded-xl flex items-center justify-center transition" title="방장 권한으로 내보내기 및 재입장 차단" aria-label="내보내기">✕</button>`
+      ? `<button onclick="kickMemberFromRoom('${safeMemberIdArg}', '${safeMemberNickArg}')" class="w-7 h-7 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-extrabold rounded-xl flex items-center justify-center transition" title="방장 권한으로 내보내기 및 재입장 차단" aria-label="내보내기">✕</button>`
       : '';
     const card = document.createElement('div');
     card.id = `peer-card-${m.id}`;

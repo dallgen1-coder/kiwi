@@ -75,12 +75,6 @@
     }
 
     // ================= A. 간편 로그인 & 기기 내 계정 저장/전환 =================
-    function safeAuthInlineArg(str) {
-      if (typeof escapeInlineArg === 'function') return escapeInlineArg(str);
-      if (typeof safeConfigInlineArg === 'function') return safeConfigInlineArg(str);
-      return escapeHtml(String(str ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
-    }
-
     function renderSavedAccountsBox() {
       const savedAccounts = readStoredJson('y40_accounts', {});
       // '이 기기에 계정 저장'을 끈 계정은 목록에 노출하지 않음 (데이터 보관용으로만 유지)
@@ -97,7 +91,7 @@
         const acc = savedAccounts[nick] || {};
         const safePhoto = sanitizeImageSrc(acc.photoUrl);
         const avatarVal = safePhoto ? `IMG:${safePhoto}` : (acc.avatar || '🙋🏻‍♂️');
-        const safeNickArg = safeAuthInlineArg(nick);
+        const safeNickArg = escapeInlineArg(nick);
         return `
           <div class="flex items-center justify-between bg-white border border-black/[0.08] px-2.5 py-1.5 rounded-xl">
             <button type="button" onclick="quickSwitchSavedAccount('${safeNickArg}')" class="flex items-center gap-2 flex-1 text-left min-w-0">
@@ -783,59 +777,6 @@
       refreshProfilePreviewCircle();
     }
 
-    function fileToCompressedDataUrl(file, maxSize = 240) {
-      return new Promise((resolve) => {
-        if (!file) {
-          resolve('');
-          return;
-        }
-        const reader = new FileReader();
-        reader.onerror = () => resolve('');
-        reader.onload = (e) => {
-          const img = new Image();
-          img.onerror = () => resolve('');
-          img.onload = () => {
-            const canvas = document.createElement('canvas');
-            let w = img.width;
-            let h = img.height;
-            if (w > h && w > maxSize) { h = Math.round((h * maxSize) / w); w = maxSize; }
-            else if (h >= w && h > maxSize) { w = Math.round((w * maxSize) / h); h = maxSize; }
-            canvas.width = w;
-            canvas.height = h;
-            const ctx = canvas.getContext('2d');
-            if (!ctx) {
-              resolve('');
-              return;
-            }
-            ctx.drawImage(img, 0, 0, w, h);
-            resolve(canvas.toDataURL('image/jpeg', 0.8));
-          };
-          img.src = e.target.result;
-        };
-        reader.readAsDataURL(file);
-      });
-    }
-
-    async function uploadProfilePhotoFile(file) {
-      let uploaded = '';
-      if (typeof compressImageFile === 'function') {
-        try {
-          const { blob, dataUrl } = await compressImageFile(file, 400, 0.72);
-          if (sb) {
-            const fileName = `avatar_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.jpg`;
-            const { error } = await sb.storage.from('routine-photos').upload(fileName, blob, { contentType: 'image/jpeg' });
-            if (!error) {
-              const { data } = sb.storage.from('routine-photos').getPublicUrl(fileName);
-              uploaded = data?.publicUrl || '';
-            }
-          }
-          if (!uploaded) uploaded = dataUrl;
-        } catch (e) {}
-      }
-      if (!uploaded) uploaded = await fileToCompressedDataUrl(file);
-      return sanitizeImageSrc(uploaded);
-    }
-
     async function saveProfileChanges() {
       const nickEl = document.getElementById('profile-nick-input');
       const pwEl = document.getElementById('profile-pw-input');
@@ -888,14 +829,20 @@
 
         const newHash = newPw ? await hashPassword(newPw) : currentMember.password;
 
-        // 2) 프로필 사진 업로드 (임시 blob 주소는 절대 저장하지 않음)
+        // 2) 프로필 사진 업로드 (임시 blob 주소는 절대 저장하지 않음, Base64 DB 저장 폴백 제거)
         let finalPhotoUrl = sanitizeImageSrc(tempProfilePhotoUrl);
         if (finalPhotoUrl.startsWith('blob:')) finalPhotoUrl = '';
         if (tempProfilePhotoFile) {
-          finalPhotoUrl = await uploadProfilePhotoFile(tempProfilePhotoFile);
-          if (!finalPhotoUrl) {
+          const uploadRes = await uploadImageToStorage(tempProfilePhotoFile, {
+            prefix: 'avatar',
+            maxSize: 400,
+            quality: 0.72
+          });
+          if (uploadRes?.url) {
+            finalPhotoUrl = uploadRes.url;
+          } else {
             finalPhotoUrl = sanitizeImageSrc(currentMember.photoUrl);
-            showToast('⚠️ 이미지 처리에 실패해 기존 프로필 이미지를 유지합니다.');
+            showToast(`⚠️ ${uploadRes?.error || '이미지 업로드에 실패했습니다.'} 기존 프로필 이미지를 유지합니다.`);
           }
         }
 

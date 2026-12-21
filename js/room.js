@@ -34,65 +34,6 @@ async function checkRoomCapacityAvailable(groupObj, targetNickname) {
   return { allowed: true, maxCapacity, currentCount: list.length };
 }
 
-// ================= 이미지 압축 공용 유틸 (auth.js / room.js / routine.js 공용) =================
-function compressImageFile(file, maxSize = 720, quality = 0.75) {
-  return new Promise((resolve, reject) => {
-    if (!file) {
-      reject(new Error('이미지 파일이 없습니다.'));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('파일 읽기 실패'));
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('이미지 디코딩 실패'));
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        let w = img.width;
-        let h = img.height;
-        if (w > maxSize || h > maxSize) {
-          if (w >= h) {
-            h = Math.round((h * maxSize) / w);
-            w = maxSize;
-          } else {
-            w = Math.round((w * maxSize) / h);
-            h = maxSize;
-          }
-        }
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('이미지 처리 컨텍스트를 만들 수 없습니다.'));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL('image/jpeg', quality);
-        const fallbackBlobFromDataUrl = () => {
-          const bin = atob(dataUrl.split(',')[1] || '');
-          const arr = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-          return new Blob([arr], { type: 'image/jpeg' });
-        };
-        if (canvas.toBlob) {
-          canvas.toBlob((blob) => {
-            resolve({ blob: blob || fallbackBlobFromDataUrl(), dataUrl });
-          }, 'image/jpeg', quality);
-        } else {
-          resolve({ blob: fallbackBlobFromDataUrl(), dataUrl });
-        }
-      };
-      img.src = e.target.result;
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-// 인라인 onclick 문자열 안전 이스케이프
-function escapeInlineArg(str) {
-  return escapeHtml(String(str ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
-}
-
 // ================= 1. 실시간 그룹 초기화 및 구독 =================
 function handleKickedFromCurrentRoom(message) {
   const code = currentGroup.code;
@@ -394,9 +335,7 @@ async function initRealtimeGroup() {
         m.completed_count = done;
         m.total_count = total;
         m.updated_at = payload.updatedAt || new Date().toISOString();
-        const bioPart = String(m.status_text || '').includes('·')
-          ? String(m.status_text).split('·')[0].trim() + ' · '
-          : '';
+        const bioPart = extractMemberBioPrefix(m.status_text);
         m.status_text = `${bioPart}${done}/${total} 루틴 완료`;
       }
       renderGroupMembers();
@@ -409,14 +348,46 @@ async function initRealtimeGroup() {
       broadcastMyRoutineSnapshot(buildMyRoutineSnapshot());
     })
     .subscribe((status) => {
+      if (currentGroup.id !== channelGroupId) return;
       if (status === 'SUBSCRIBED' && activeRoomChannel) {
         try {
           activeRoomChannel.send({ type: 'broadcast', event: 'request_routines_sync', payload: { from: currentMember.nickname } });
           broadcastMyRoutineSnapshot(buildMyRoutineSnapshot());
         } catch (e) {}
+        if (window.__kiwiRoomChannelNeedsRefresh) {
+          window.__kiwiRoomChannelNeedsRefresh = false;
+          if (typeof checkAndHandleFixedPeriodExpiry === 'function') {
+            checkAndHandleFixedPeriodExpiry(true);
+          }
+          fetchGroupMembers();
+          fetchGroupFeeds();
+        }
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        window.__kiwiRoomChannelNeedsRefresh = true;
       }
     });
 
+  // 초기 구독 이후 재연결 시에는 최신 멤버·피드를 즉시 다시 가져옴
+  window.__kiwiRoomChannelNeedsRefresh = false;
+
+  if (!window.__kiwiRoomNetworkListenersBound) {
+    window.__kiwiRoomNetworkListenersBound = true;
+    const refreshActiveRoomSnapshot = () => {
+      if (!isInLobbyHome && currentGroup.id && !document.hidden) {
+        if (typeof checkAndHandleFixedPeriodExpiry === 'function') {
+          checkAndHandleFixedPeriodExpiry(true);
+        }
+        fetchGroupMembers();
+        fetchGroupFeeds();
+      }
+    };
+    window.addEventListener('online', refreshActiveRoomSnapshot);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) refreshActiveRoomSnapshot();
+    });
+  }
+
+  // 실시간 채널 누락 대비 저빈도 폴링 (5초 → 30초로 완화)
   if (window.groupSyncIntervalId) clearInterval(window.groupSyncIntervalId);
   window.groupSyncIntervalId = setInterval(() => {
     if (!isInLobbyHome && currentGroup.id && !document.hidden) {
@@ -426,7 +397,7 @@ async function initRealtimeGroup() {
       fetchGroupMembers();
       fetchGroupFeeds();
     }
-  }, 5000);
+  }, 30000);
 
   return true;
 }
@@ -812,23 +783,14 @@ function updateCreateRoomModeCardStyle() {
 }
 
 async function uploadOrCompressRoomPhoto(file) {
-  if (!file || validateImageFile(file)) return null;
-  try {
-    const { blob, dataUrl } = await compressImageFile(file, 480, 0.72);
-    if (sb) {
-      const fileName = `room_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.jpg`;
-      const { error } = await sb.storage.from('routine-photos').upload(fileName, blob, { contentType: 'image/jpeg' });
-      if (!error) {
-        const { data } = sb.storage.from('routine-photos').getPublicUrl(fileName);
-        if (data?.publicUrl) return `IMG:${data.publicUrl}`;
-      }
-    }
-    if (sanitizeImageSrc(dataUrl)) return `IMG:${dataUrl}`;
-  } catch (e) {
-    console.warn('방 대표 사진 압축 실패, 기본 방식 진행:', e);
-  }
-  const dataUrl = await fileToCompressedDataUrl(file, 240);
-  return sanitizeImageSrc(dataUrl) ? `IMG:${dataUrl}` : null;
+  const res = await uploadImageToStorage(file, {
+    prefix: 'room',
+    maxSize: 480,
+    quality: 0.72
+  });
+  if (res?.url) return `IMG:${res.url}`;
+  if (res?.error) console.warn('방 대표 사진 업로드 실패:', res.error);
+  return null;
 }
 
 let isCreatingRoom = false;
@@ -1190,7 +1152,7 @@ function updateHeaderUI() {
   }
 }
 
-// ================= 3. 소그룹 방 관리 모달 (기본·멤버 / 모드·기간 / 방장 위임) =================
+// ================= 3. 그룹 방 관리 모달 (기본·멤버 / 모드·기간 / 방장 위임) =================
 // routine.js 구버전 let 변수(tempManageRoomAvatar 등)와 충돌 방지를 위해 전용 변수명 사용
 let manageRoomTabState = 'info';
 let manageRoomDraftMode = 'PERSONAL_SHARE';
@@ -1508,7 +1470,7 @@ async function saveRoomProfileChanges() {
     } else if (photoFailed) {
       showToast('⚠️ 사진 처리에 실패해 이름만 저장했습니다.');
     } else {
-      showToast('✅ 소그룹 방 정보가 저장되었습니다!');
+      showToast('✅ 그룹 방 정보가 저장되었습니다!');
     }
   } finally {
     if (btn) btn.disabled = false;
@@ -1590,13 +1552,12 @@ function applyManageFixedRange(startOffset, days) {
   const startEl = document.getElementById('manage-fixed-start-input');
   const endEl = document.getElementById('manage-fixed-end-input');
   if (!startEl || !endEl) return;
-  const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const start = new Date(`${getTodayStr()}T00:00:00`);
   start.setDate(start.getDate() + startOffset);
   const end = new Date(start);
   end.setDate(end.getDate() + (days - 1));
-  startEl.value = fmt(start);
-  endEl.value = fmt(end);
+  startEl.value = formatLocalDateKey(start);
+  endEl.value = formatLocalDateKey(end);
 }
 
 function setManageFixedPreset(preset) {
@@ -1694,11 +1655,8 @@ function setManageFixedQuickDays(days) {
   const todayStr = getTodayStr();
   const base = new Date(`${todayStr}T00:00:00`);
   base.setDate(base.getDate() + (days - 1));
-  const y = base.getFullYear();
-  const m = String(base.getMonth() + 1).padStart(2, '0');
-  const d = String(base.getDate()).padStart(2, '0');
   startEl.value = todayStr;
-  endEl.value = `${y}-${m}-${d}`;
+  endEl.value = formatLocalDateKey(base);
   renderManageModePanelState();
 }
 

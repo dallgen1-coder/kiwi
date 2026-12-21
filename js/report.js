@@ -9,9 +9,7 @@
       else if (cat !== 'all') items = marketItems.filter(m => m.category === cat);
       container.innerHTML = items.map(item => {
         const locked = item.isPaid && !isPlusMember;
-        const safeIdArg = (typeof escapeInlineArg === 'function')
-          ? escapeInlineArg(item.id)
-          : escapeHtml(String(item.id ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+        const safeIdArg = escapeInlineArg(item.id);
         const badgeStyle = item.isPaid
           ? 'bg-[#1E3E18] text-[#BEF264]'
           : 'bg-[#EBF6DC] text-[#1E3E18]';
@@ -75,43 +73,7 @@
     }
 
     function normalizeImportDays(days) {
-      const fallback = (typeof ALL_WEEKDAYS !== 'undefined' && Array.isArray(ALL_WEEKDAYS))
-        ? [...ALL_WEEKDAYS]
-        : [0, 1, 2, 3, 4, 5, 6];
-      return (Array.isArray(days) && days.length > 0) ? [...days] : fallback;
-    }
-
-    function parseImportRange(timeStr) {
-      if (typeof parseRoutineStartEndMinutes === 'function') {
-        return parseRoutineStartEndMinutes(timeStr || '09:00');
-      }
-      const m = String(timeStr || '09:00').match(/(\d{1,2}):(\d{2})(?:\s*~\s*(\d{1,2}):(\d{2}))?/);
-      const start = m ? (parseInt(m[1], 10) * 60 + parseInt(m[2], 10)) : 540;
-      let end = (m && m[3] !== undefined && m[4] !== undefined)
-        ? (parseInt(m[3], 10) * 60 + parseInt(m[4], 10))
-        : (start + 30);
-      if (end <= start) end += 1440;
-      return { start, end, duration: Math.max(10, end - start) };
-    }
-
-    function formatImportHHMM(mins) {
-      if (typeof formatMinutesToHHMM === 'function') return formatMinutesToHHMM(mins);
-      const wrapped = ((Math.round(mins) % 1440) + 1440) % 1440;
-      return `${String(Math.floor(wrapped / 60)).padStart(2, '0')}:${String(wrapped % 60).padStart(2, '0')}`;
-    }
-
-    function hasImportWeekdayOverlap(daysA, daysB) {
-      if (typeof shareAnyWeekday === 'function') return shareAnyWeekday(daysA, daysB);
-      const a = normalizeImportDays(daysA);
-      const b = normalizeImportDays(daysB);
-      return a.some(d => b.includes(d));
-    }
-
-    function getImportTimeOverlap(timeA, timeB) {
-      if (typeof getTimeOverlapMinutes === 'function') return getTimeOverlapMinutes(timeA, timeB);
-      const a = parseImportRange(timeA);
-      const b = parseImportRange(timeB);
-      return Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start));
+      return (Array.isArray(days) && days.length > 0) ? [...days] : [...ALL_WEEKDAYS];
     }
 
     function findImportConflicts(task, pool) {
@@ -119,8 +81,8 @@
       for (const other of pool) {
         if (!other || other === task) continue;
         if (other.idx !== undefined && task.idx !== undefined && other.idx === task.idx) continue;
-        if (!hasImportWeekdayOverlap(task.days, other.days)) continue;
-        const overlapMins = getImportTimeOverlap(task.time, other.time);
+        if (!shareAnyWeekday(task.days, other.days)) continue;
+        const overlapMins = getTimeOverlapMinutes(task.time, other.time);
         if (overlapMins > 0) {
           hits.push({
             title: other.title || '기존 루틴',
@@ -141,7 +103,7 @@
 
     // 추천 시간: 원래 시각에서 가까운 순서(+15, -15, +30, -30 …)로, 생활 시간대(05:00~24:00) 안에서만 탐색
     function suggestNonOverlappingTime(task, pool) {
-      const parsed = parseImportRange(task.time);
+      const parsed = parseRoutineStartEndMinutes(task.time);
       const hasRange = String(task.time || '').includes('~');
       const duration = parsed.duration;
       const step = 15;
@@ -153,8 +115,8 @@
           const candEnd = candStart + duration;
           if (candStart < DAY_START || candEnd > DAY_END) continue;
           const candStr = hasRange
-            ? `${formatImportHHMM(candStart)} ~ ${formatImportHHMM(candEnd)}`
-            : formatImportHHMM(candStart);
+            ? `${formatMinutesToHHMM(candStart)} ~ ${formatMinutesToHHMM(candEnd)}`
+            : formatMinutesToHHMM(candStart);
           if (findImportConflicts({ ...task, time: candStr }, pool).length === 0) {
             return candStr;
           }
@@ -303,7 +265,7 @@
               </span>
               <span class="flex items-center gap-1 shrink-0 text-[10.5px] font-extrabold ${removed.has(String(r.id)) ? 'text-rose-700' : 'text-[#4E6445]'}">
                 ${removed.has(String(r.id)) ? '비우기' : '유지'}
-                <input type="checkbox" ${removed.has(String(r.id)) ? 'checked' : ''} onchange="toggleImportExistingRemoval(${escapeHtml(JSON.stringify(String(r.id)))})" class="w-4 h-4 accent-rose-600" />
+                <input type="checkbox" ${removed.has(String(r.id)) ? 'checked' : ''} onchange="toggleImportExistingRemoval('${escapeInlineArg(String(r.id))}')" class="w-4 h-4 accent-rose-600" />
               </span>
             </label>
           `).join('')}
@@ -361,16 +323,16 @@
       if (!importConflictState || !importConflictState.items[idx] || !value) return;
       const item = importConflictState.items[idx];
       const hasRange = String(item.origTime || '').includes('~') || String(item.time || '').includes('~');
-      const curParsed = parseImportRange(item.time);
-      const curStartStr = formatImportHHMM(curParsed.start);
-      const curEndStr = formatImportHHMM(curParsed.end);
+      const curParsed = parseRoutineStartEndMinutes(item.time);
+      const curStartStr = formatMinutesToHHMM(curParsed.start);
+      const curEndStr = formatMinutesToHHMM(curParsed.end);
       if (!/^\d{1,2}:\d{2}$/.test(value)) return;
       if (side === 'start') {
         if (hasRange) {
           const [sh, sm] = value.split(':').map(Number);
           const newStart = (sh || 0) * 60 + (sm || 0);
           const newEnd = newStart + curParsed.duration;
-          item.time = `${formatImportHHMM(newStart)} ~ ${formatImportHHMM(newEnd)}`;
+          item.time = `${formatMinutesToHHMM(newStart)} ~ ${formatMinutesToHHMM(newEnd)}`;
         } else {
           item.time = value;
         }
@@ -429,10 +391,10 @@
 
       if (listEl) {
         listEl.innerHTML = state.items.map(it => {
-          const parsed = parseImportRange(it.time);
+          const parsed = parseRoutineStartEndMinutes(it.time);
           const hasRange = String(it.time || '').includes('~');
-          const startVal = formatImportHHMM(parsed.start);
-          const endVal = formatImportHHMM(parsed.end);
+          const startVal = formatMinutesToHHMM(parsed.start);
+          const endVal = formatMinutesToHHMM(parsed.end);
           const curHit = liveConflicts.find(c => c.idx === it.idx);
           const cardCls = !it.include
             ? 'bg-[#F6FAF0]/60 border-black/[0.06] opacity-65'
@@ -622,12 +584,6 @@
       '챌린지': { idx: 2, count: 5, days: [0, 1, 2, 3, 4, 5, 6], dayDesc: '매일', tip: '시간과 강도를 높인 집중 구성이에요. 쿠폰으로 쉬는 날을 챙기세요.' }
     };
 
-    function designMinsToHHMM(mins) {
-      const h = String(Math.floor(mins / 60) % 24).padStart(2, '0');
-      const m = String(mins % 60).padStart(2, '0');
-      return `${h}:${m}`;
-    }
-
     // 선호 시각부터 가까운 빈 시간(05:00~24:00, 10분 간격 여유)을 찾아 배치
     function placeDesignTask(preferredStart, duration, placed) {
       const DAY_START = 5 * 60;
@@ -667,7 +623,7 @@
         placed.push({ start, end: start + p.mins });
         return {
           title: p.title,
-          time: `${designMinsToHHMM(start)} ~ ${designMinsToHHMM(start + p.mins)}`,
+          time: `${formatMinutesToHHMM(start)} ~ ${formatMinutesToHHMM(start + p.mins)}`,
           days: p.days,
           type: 'check',
           mins: p.mins,
@@ -770,7 +726,7 @@
       showToast('📔 주간 디지털 다이어리가 누적 저장되었습니다!');
     }
     function deleteWeeklyDiary(id) {
-      weeklyDiaries = weeklyDiaries.filter(d => d.id !== id);
+      weeklyDiaries = weeklyDiaries.filter(d => String(d.id) !== String(id));
       safeSetLocalStorage('y40_weekly_diaries', JSON.stringify(weeklyDiaries));
       if (typeof saveAccountToLocalRegistry === 'function') saveAccountToLocalRegistry();
       renderReportAndDiary();
@@ -789,7 +745,7 @@
       let streakDays = 0;
       const cursor = new Date();
       for (let i = 0; i < 365; i++) {
-        const key = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(cursor.getDate()).padStart(2, '0')}`;
+        const key = formatLocalDateKey(cursor);
         if (dailyHistory[key] && dailyHistory[key].pct > 0) {
           streakDays++;
           cursor.setDate(cursor.getDate() - 1);
@@ -835,7 +791,7 @@
         for (let i = 0; i < 7; i++) {
           const d = new Date(monday);
           d.setDate(monday.getDate() + i);
-          const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+          const key = formatLocalDateKey(d);
           const rec = dailyHistory[key];
           const pct = rec ? Number(rec.pct) || 0 : 0;
           const isToday = key === today;
@@ -880,7 +836,7 @@
         for (let i = 34; i >= 0; i--) {
           const d = new Date();
           d.setDate(d.getDate() - i);
-          const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+          const key = formatLocalDateKey(d);
           const pct = sourceMap[key] ? Number(sourceMap[key].pct) || 0 : 0;
           const isToday = key === today;
           let bgCls = 'bg-[#EBF6DC] text-[#7C9172]';
@@ -913,7 +869,7 @@
                   <span class="text-[10px] text-[#7C9172] tabular-nums">${escapeHtml(item.date)}</span>
                   <span class="text-[10px] font-extrabold accent-soft-bg px-1.5 py-0.5 rounded tabular-nums">달성률 ${item.rate}%</span>
                 </div>
-                <button onclick="deleteWeeklyDiary(${item.id})" class="text-[10px] text-[#7C9172] hover:text-rose-500 shrink-0">삭제</button>
+                <button onclick="deleteWeeklyDiary('${escapeInlineArg(item.id)}')" class="text-[10px] text-[#7C9172] hover:text-rose-500 shrink-0">삭제</button>
               </div>
               <div class="flex items-center gap-1.5">
                 <span class="font-extrabold text-[#1E3E18] shrink-0">${escapeHtml(item.mood)}</span>
@@ -951,7 +907,10 @@
     }
 
     // ================= 8. 효과음(Web Audio API) & 연속 수확 뱃지 =================
-    let isSoundEnabled = localStorage.getItem('y40_sound_enabled') !== 'false';
+    let isSoundEnabled = true;
+    try {
+      isSoundEnabled = localStorage.getItem('y40_sound_enabled') !== 'false';
+    } catch (e) {}
     // 효과음마다 AudioContext를 새로 만들면 브라우저 한도(약 6개)에 걸려 소리가 멈추고 메모리가 쌓임 → 하나만 재사용
     let sharedAudioCtx = null;
     function getSharedAudioContext() {
@@ -1028,7 +987,7 @@
       let streak = 0;
       const cursor = new Date();
       for (let i = 0; i < 365; i++) {
-        const key = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(cursor.getDate()).padStart(2, '0')}`;
+        const key = formatLocalDateKey(cursor);
         const pct = dailyHistory[key] ? Number(dailyHistory[key].pct) || 0 : 0;
         if (pct === 100) {
           streak++;
@@ -1096,11 +1055,9 @@
     function updateTodayDateBadge() {
       const now = new Date();
       const days = ['일', '월', '화', '수', '목', '금', '토'];
-      const yyyy = now.getFullYear();
-      const mm = String(now.getMonth() + 1).padStart(2, '0');
-      const dd = String(now.getDate()).padStart(2, '0');
+      const dateText = formatLocalDateKey(now).replace(/-/g, '.');
       const badgeEl = document.getElementById('today-date-badge');
-      if (badgeEl) badgeEl.textContent = `${yyyy}.${mm}.${dd} (${days[now.getDay()]})`;
+      if (badgeEl) badgeEl.textContent = `${dateText} (${days[now.getDay()]})`;
     }
     function hideAppSplashScreen() {
       document.documentElement.classList.add('app-ready');
@@ -1166,3 +1123,616 @@
       });
       // 자정 초기화 타이머는 config.js에서 1분 간격으로 하나만 실행 (중복 타이머 제거)
     });
+
+/* =========================================================================
+ * 키위루틴 (KiwiRoutine) — 달성도별 골드키위 색상·SVG 동시 진화 (단색 막대 버전)
+ * -------------------------------------------------------------------------
+ * - 그라데이션·쉬머 제거: 달성 막대를 해당 달성도의 키위 단색으로 통일
+ * - 0% ~ 30%: #266B12 (풋풋한 그린키위)
+ * - 50%:      #9CB825 (올리브 옐로우그린)
+ * - 75%:      #E2C200 (라이트 골드키위)
+ * - 100%:     #FFD400 (황금빛 골드키위 + 키위 아이콘 스파클, 주황기 없음)
+ * - 기존 #dashboard-target-badge 키위 SVG 위치·크기를 유지한 채 색만 보간
+ * - 홈 바 끝·그룹 2분할·팀원 리스트·프로필 모달 고정 위치 동적 키위 동기화
+ * - 레이스 캐릭터 X / 완주 왕관 X (방장 표시용 👑 방장 뱃지는 유지)
+ * ========================================================================= */
+(function () {
+  'use strict';
+
+  // 달성 막대 단색 보간 테이블 (달성도별 키위 대표색과 1:1 통일)
+  const BAR_STOPS = [
+    [0, '#266B12'],
+    [30, '#266B12'],
+    [50, '#9CB825'],
+    [75, '#E2C200'],
+    [100, '#FFD400']
+  ];
+
+  // 기존 키위 단면 SVG 파츠별 색상 진화 테이블
+  // (rim·fleshEdge를 막대 단색과 일치시켜 키위와 막대가 자연스럽게 한 톤으로 보이도록 정렬)
+  const KIWI_PART_STOPS = {
+    skinLight:  [[0, '#A67C4E'], [30, '#A67C4E'], [50, '#AD814C'], [75, '#B88B44'], [100, '#C29538']],
+    skinDark:   [[0, '#6B4A2B'], [30, '#6B4A2B'], [50, '#755029'], [75, '#855A22'], [100, '#94661B']],
+    rim:        [[0, '#266B12'], [30, '#266B12'], [50, '#7D961C'], [75, '#C2A600'], [100, '#D4A900']],
+    fleshInner: [[0, '#ECFCCB'], [30, '#ECFCCB'], [50, '#F7FCC2'], [75, '#FFF7B2'], [100, '#FFFCE0']],
+    fleshMid:   [[0, '#9AD64B'], [30, '#9AD64B'], [50, '#D5E342'], [75, '#F4DE26'], [100, '#FFE838']],
+    fleshOuter: [[0, '#4F9A20'], [30, '#4F9A20'], [50, '#9CB825'], [75, '#E2C200'], [100, '#FFD400']],
+    fleshEdge:  [[0, '#266B12'], [30, '#266B12'], [50, '#7D961C'], [75, '#B89A00'], [100, '#D9AE00']],
+    leaf:       [[0, '#266B12'], [30, '#266B12'], [50, '#73A322'], [75, '#BEA612'], [100, '#E0B400']],
+    core:       [[0, '#F7FEE7'], [30, '#F7FEE7'], [50, '#FCFCE0'], [75, '#FFFBE0'], [100, '#FFFDF0']]
+  };
+
+  // 밝은 노랑·골드 단계에서 단색 막대 경계가 또렷하게 보이도록 하는 얇은 안쪽 테두리 투명도
+  const BAR_EDGE_ALPHA_STOPS = [
+    [0, 0],
+    [30, 0],
+    [50, 0.16],
+    [75, 0.28],
+    [100, 0.42]
+  ];
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  function clampPct(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(0, Math.min(100, Math.round(n)));
+  }
+
+  function hexToRgb(hex) {
+    const h = hex.replace('#', '');
+    return [
+      parseInt(h.slice(0, 2), 16),
+      parseInt(h.slice(2, 4), 16),
+      parseInt(h.slice(4, 6), 16)
+    ];
+  }
+
+  function rgbToHex(r, g, b) {
+    const to = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+    return `#${to(r)}${to(g)}${to(b)}`.toUpperCase();
+  }
+
+  function lerpColor(stops, pct) {
+    const p = clampPct(pct);
+    for (let i = 0; i < stops.length - 1; i++) {
+      const [p0, c0] = stops[i];
+      const [p1, c1] = stops[i + 1];
+      if (p <= p1) {
+        const t = p1 === p0 ? 0 : (p - p0) / (p1 - p0);
+        const [r0, g0, b0] = hexToRgb(c0);
+        const [r1, g1, b1] = hexToRgb(c1);
+        return rgbToHex(r0 + (r1 - r0) * t, g0 + (g1 - g0) * t, b0 + (b1 - b0) * t);
+      }
+    }
+    return stops[stops.length - 1][1];
+  }
+
+  function lerpNumber(stops, pct) {
+    const p = clampPct(pct);
+    for (let i = 0; i < stops.length - 1; i++) {
+      const [p0, v0] = stops[i];
+      const [p1, v1] = stops[i + 1];
+      if (p <= p1) {
+        const t = p1 === p0 ? 0 : (p - p0) / (p1 - p0);
+        return v0 + (v1 - v0) * t;
+      }
+    }
+    return stops[stops.length - 1][1];
+  }
+
+  function getProgressColor(pct) {
+    return lerpColor(BAR_STOPS, pct);
+  }
+
+  function getBarEdgeShadow(pct) {
+    const alpha = lerpNumber(BAR_EDGE_ALPHA_STOPS, pct);
+    if (alpha <= 0.01) return 'none';
+    return `inset 0 0 0 1px rgba(181, 134, 0, ${alpha.toFixed(2)})`;
+  }
+
+  function getKiwiPalette(pct) {
+    const out = {};
+    Object.keys(KIWI_PART_STOPS).forEach((k) => {
+      out[k] = lerpColor(KIWI_PART_STOPS[k], pct);
+    });
+    return out;
+  }
+
+  function getStageMeta(pct) {
+    const p = clampPct(pct);
+    if (p >= 100) return { key: 'gold', label: '황금빛 골드키위', color: '#FFD400' };
+    if (p >= 75) return { key: 'ripe', label: '라이트 골드키위', color: '#E2C200' };
+    if (p >= 50) return { key: 'mid', label: '올리브 옐로우그린', color: '#9CB825' };
+    return { key: 'start', label: '풋풋한 그린키위', color: '#266B12' };
+  }
+
+  function parsePctFromText(text) {
+    const m = String(text || '').match(/(\d{1,3})\s*%/);
+    return m ? clampPct(m[1]) : null;
+  }
+
+  function parsePctFromBar(barEl) {
+    if (!barEl) return null;
+    const raw = barEl.style && barEl.style.width ? barEl.style.width : '';
+    const m = raw.match(/(\d+(?:\.\d+)?)\s*%/);
+    return m ? clampPct(m[1]) : null;
+  }
+
+  // 기존 SVG(#dashboard-target-badge 등) 내부의 스파클 레이어를 1회만 삽입
+  function ensureSparklesGroup(svgEl) {
+    let g = svgEl.querySelector('g[data-kiwi-sparkles="true"]');
+    if (g) return g;
+    g = document.createElementNS(SVG_NS, 'g');
+    g.setAttribute('data-kiwi-sparkles', 'true');
+    g.setAttribute('fill', '#FFD400');
+    g.style.transition = 'opacity 420ms ease';
+    g.style.opacity = '0';
+    g.innerHTML = [
+      '<path d="M9 12 L10.2 15.2 L13.4 16.4 L10.2 17.6 L9 20.8 L7.8 17.6 L4.6 16.4 L7.8 15.2 Z"/>',
+      '<path d="M55 24 L56 26.6 L58.6 27.6 L56 28.6 L55 31.2 L54 28.6 L51.4 27.6 L54 26.6 Z"/>',
+      '<path d="M50 47 L50.8 49.2 L53 50 L50.8 50.8 L50 53 L49.2 50.8 L47 50 L49.2 49.2 Z"/>'
+    ].join('');
+    svgEl.appendChild(g);
+    return g;
+  }
+
+  // 기존 키위 단면 SVG의 위치·크기를 건드리지 않고 색만 실시간 보간
+  function updateKiwiSvgColors(svgEl, pct) {
+    if (!svgEl) return;
+    const p = clampPct(pct);
+    const pal = getKiwiPalette(p);
+
+    const skinGrad = svgEl.querySelector('radialGradient[id^="kwSkin"], linearGradient[id^="kwSkin"]');
+    if (skinGrad) {
+      const stops = skinGrad.querySelectorAll('stop');
+      if (stops[0]) {
+        stops[0].style.transition = 'stop-color 480ms ease';
+        stops[0].setAttribute('stop-color', pal.skinLight);
+      }
+      if (stops[1]) {
+        stops[1].style.transition = 'stop-color 480ms ease';
+        stops[1].setAttribute('stop-color', pal.skinDark);
+      }
+    }
+
+    const fleshGrad = svgEl.querySelector('radialGradient[id^="kwFlesh"]');
+    if (fleshGrad) {
+      const stops = fleshGrad.querySelectorAll('stop');
+      const colors = [pal.fleshInner, pal.fleshMid, pal.fleshOuter, pal.fleshEdge];
+      stops.forEach((st, idx) => {
+        if (!colors[idx]) return;
+        st.style.transition = 'stop-color 480ms ease';
+        st.setAttribute('stop-color', colors[idx]);
+      });
+    }
+
+    const rimCircle = svgEl.querySelector('circle[r="20"]');
+    if (rimCircle) {
+      rimCircle.style.transition = 'fill 480ms ease';
+      rimCircle.setAttribute('fill', pal.rim);
+    }
+
+    const leafPath = svgEl.querySelector('path[d^="M44 15"]');
+    if (leafPath) {
+      leafPath.style.transition = 'fill 480ms ease';
+      leafPath.setAttribute('fill', pal.leaf);
+    }
+
+    const coreEl = svgEl.querySelector('ellipse[rx="7.6"]');
+    if (coreEl) {
+      coreEl.style.transition = 'fill 480ms ease';
+      coreEl.setAttribute('fill', pal.core);
+    }
+
+    const sparkles = ensureSparklesGroup(svgEl);
+    if (p >= 100) {
+      sparkles.style.opacity = '1';
+      sparkles.classList.add('kiwi-sparkles-active');
+    } else if (p >= 75) {
+      sparkles.style.opacity = '0.45';
+      sparkles.classList.remove('kiwi-sparkles-active');
+    } else {
+      sparkles.style.opacity = '0';
+      sparkles.classList.remove('kiwi-sparkles-active');
+    }
+  }
+
+  // 고정 위치용 동적 키위 SVG 생성 (기존 아이콘과 동일 스타일·고유 gradient ID)
+  function createDynamicKiwiSvg(uid, size) {
+    const safeId = String(uid).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const wrap = document.createElement('span');
+    wrap.className = 'kiwi-dyn-icon';
+    wrap.dataset.kiwiUid = safeId;
+    wrap.innerHTML = [
+      `<svg viewBox="0 0 64 64" width="${size}" height="${size}" xmlns="${SVG_NS}" aria-hidden="true">`,
+      '<defs>',
+      `<radialGradient id="kwSkin_${safeId}" cx="40%" cy="35%" r="65%">`,
+      '<stop offset="0%" stop-color="#A67C4E"/>',
+      '<stop offset="100%" stop-color="#6B4A2B"/>',
+      '</radialGradient>',
+      `<radialGradient id="kwFlesh_${safeId}" cx="48%" cy="46%" r="54%">`,
+      '<stop offset="0%" stop-color="#ECFCCB"/>',
+      '<stop offset="35%" stop-color="#9AD64B"/>',
+      '<stop offset="78%" stop-color="#4F9A20"/>',
+      '<stop offset="100%" stop-color="#266B12"/>',
+      '</radialGradient>',
+      '</defs>',
+      '<path d="M44 15 C48 8, 56 9, 57 14 C54 19, 48 20, 44 15 Z" fill="#266B12"/>',
+      '<path d="M45 14.5 C49 13, 52.5 12.5, 55.5 13.5" stroke="#FFFDF0" stroke-width="1.2" stroke-linecap="round" fill="none" opacity="0.72"/>',
+      `<circle cx="31" cy="33" r="23" fill="url(#kwSkin_${safeId})"/>`,
+      '<circle cx="31" cy="33" r="20" fill="#266B12"/>',
+      `<circle cx="31" cy="33" r="18.6" fill="url(#kwFlesh_${safeId})"/>`,
+      '<g stroke="#FFFDF0" stroke-width="1.1" opacity="0.6" stroke-linecap="round">',
+      '<line x1="31" y1="33" x2="31" y2="17"/><line x1="31" y1="33" x2="39" y2="19"/>',
+      '<line x1="31" y1="33" x2="44.8" y2="25"/><line x1="31" y1="33" x2="47" y2="33"/>',
+      '<line x1="31" y1="33" x2="44.8" y2="41"/><line x1="31" y1="33" x2="39" y2="47"/>',
+      '<line x1="31" y1="33" x2="31" y2="49"/><line x1="31" y1="33" x2="23" y2="47"/>',
+      '<line x1="31" y1="33" x2="17.2" y2="41"/><line x1="31" y1="33" x2="15" y2="33"/>',
+      '<line x1="31" y1="33" x2="17.2" y2="25"/><line x1="31" y1="33" x2="23" y2="19"/>',
+      '</g>',
+      '<ellipse cx="31" cy="33" rx="7.6" ry="6.8" fill="#F7FEE7"/>',
+      '<g fill="#1E2D1A">',
+      '<ellipse cx="31" cy="22.3" rx="1.1" ry="1.8"/><ellipse cx="36.4" cy="23.8" rx="1.1" ry="1.8" transform="rotate(30 36.4 23.8)"/>',
+      '<ellipse cx="40.3" cy="27.6" rx="1.1" ry="1.8" transform="rotate(60 40.3 27.6)"/>',
+      '<ellipse cx="41.7" cy="33" rx="1.8" ry="1.1"/>',
+      '<ellipse cx="40.3" cy="38.4" rx="1.1" ry="1.8" transform="rotate(120 40.3 38.4)"/>',
+      '<ellipse cx="36.4" cy="42.2" rx="1.1" ry="1.8" transform="rotate(150 36.4 42.2)"/>',
+      '<ellipse cx="31" cy="43.7" rx="1.1" ry="1.8"/>',
+      '<ellipse cx="25.6" cy="42.2" rx="1.1" ry="1.8" transform="rotate(-150 25.6 42.2)"/>',
+      '<ellipse cx="21.7" cy="38.4" rx="1.1" ry="1.8" transform="rotate(-120 21.7 38.4)"/>',
+      '<ellipse cx="20.3" cy="33" rx="1.8" ry="1.1"/>',
+      '<ellipse cx="21.7" cy="27.6" rx="1.1" ry="1.8" transform="rotate(-60 21.7 27.6)"/>',
+      '<ellipse cx="25.6" cy="23.8" rx="1.1" ry="1.8" transform="rotate(-30 25.6 23.8)"/>',
+      '</g>',
+      '<path d="M19.5 23 A15.5 15.5 0 0 1 31.5 16.5" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" fill="none" opacity="0.55"/>',
+      '</svg>'
+    ].join('');
+    return wrap;
+  }
+
+  // 달성 막대 단색 통일 적용 (그라데이션·쉬머 완전 제거, 키위 색상과 1:1 일치)
+  function applyBarStyle(barEl, pct) {
+    if (!barEl) return;
+    const p = clampPct(pct);
+    const solidColor = getProgressColor(p);
+    const shadow = p > 0 ? getBarEdgeShadow(p) : 'none';
+    const key = `${p}|${solidColor}`;
+    if (barEl.dataset.kiwiBarKey === key) return;
+    barEl.dataset.kiwiBarKey = key;
+
+    barEl.classList.remove('mint-shimmer-bar');
+    if (p >= 100) {
+      barEl.classList.add('kiwi-gold-bar-100');
+    } else {
+      barEl.classList.remove('kiwi-gold-bar-100');
+    }
+
+    barEl.style.setProperty('background-image', 'none', 'important');
+    barEl.style.setProperty('background-color', solidColor, 'important');
+    barEl.style.setProperty('animation', 'none', 'important');
+    barEl.style.setProperty('box-shadow', shadow, 'important');
+  }
+
+  function applyPctBadgeStyle(el, pct) {
+    if (!el) return;
+    const p = clampPct(pct);
+    if (el.dataset.kiwiPillPct === String(p)) return;
+    el.dataset.kiwiPillPct = String(p);
+
+    if (p >= 100) {
+      el.style.backgroundColor = '#FFF8D6';
+      el.style.border = '1px solid #E5B800';
+      el.style.color = '#6B4E00';
+    } else if (p >= 75) {
+      el.style.backgroundColor = '#FFFBEB';
+      el.style.border = '1px solid #E2C200';
+      el.style.color = '#6B4E00';
+    } else if (p >= 50) {
+      el.style.backgroundColor = '#F4F9E2';
+      el.style.border = '1px solid #9CB825';
+      el.style.color = '#2B4724';
+    } else {
+      el.style.backgroundColor = '#EBF6DC';
+      el.style.border = '1px solid #C2DEA2';
+      el.style.color = '#142F10';
+    }
+  }
+
+  // 1) 홈 달성도 대시보드 (#solo-progress-box)
+  function syncSoloDashboard() {
+    const box = document.getElementById('solo-progress-box');
+    const bar = document.getElementById('my-progress-bar');
+    const label = document.getElementById('my-progress-label');
+    if (!box || !bar) return;
+
+    const pct = parsePctFromText(label ? label.textContent : '') ?? parsePctFromBar(bar) ?? 0;
+    const isComplete = pct >= 100;
+    const completeStr = isComplete ? 'true' : 'false';
+    if (box.dataset.kiwiComplete !== completeStr) {
+      box.dataset.kiwiComplete = completeStr;
+    }
+
+    // 기존 왼쪽 키위 아이콘 SVG 색만 제자리에서 변화
+    const badgeSvg = document.querySelector('#dashboard-target-badge svg');
+    if (badgeSvg && badgeSvg.dataset.kiwiPct !== String(pct)) {
+      badgeSvg.dataset.kiwiPct = String(pct);
+      updateKiwiSvgColors(badgeSvg, pct);
+    }
+
+    // 홈 바 행 레이아웃(상단 % 핀 + 오른쪽 고정 키위) 1회 구성
+    const track = bar.parentElement;
+    if (track && !track.closest('.kiwi-solo-bar-row')) {
+      const row = document.createElement('div');
+      row.className = 'kiwi-solo-bar-row';
+      const wrap = document.createElement('div');
+      wrap.className = 'kiwi-solo-track-wrap';
+      const pill = document.createElement('span');
+      pill.id = 'kiwi-solo-floating-pct';
+      pill.className = 'kiwi-floating-pct';
+      const endKiwi = createDynamicKiwiSvg('solo_end', 28);
+      endKiwi.id = 'kiwi-solo-end-icon';
+
+      track.parentElement.insertBefore(row, track);
+      wrap.appendChild(pill);
+      wrap.appendChild(track);
+      row.appendChild(wrap);
+      row.appendChild(endKiwi);
+    }
+
+    applyBarStyle(bar, pct);
+
+    if (label) {
+      label.classList.toggle('kiwi-gold-text-100', isComplete);
+    }
+
+    const pill = document.getElementById('kiwi-solo-floating-pct');
+    if (pill) {
+      const textVal = `${pct}%`;
+      if (pill.textContent !== textVal) pill.textContent = textVal;
+      const clampedLeft = `${Math.max(10, Math.min(90, pct))}%`;
+      if (pill.style.left !== clampedLeft) pill.style.left = clampedLeft;
+      applyPctBadgeStyle(pill, pct);
+    }
+
+    const endIcon = document.getElementById('kiwi-solo-end-icon');
+    if (endIcon && endIcon.dataset.kiwiPct !== String(pct)) {
+      endIcon.dataset.kiwiPct = String(pct);
+      endIcon.dataset.kiwiComplete = completeStr;
+      updateKiwiSvgColors(endIcon.querySelector('svg'), pct);
+    }
+  }
+
+  // 2) 그룹 2분할 달성도 (#split-group-progress-box)
+  function syncSplitCard(opts) {
+    const pctEl = document.getElementById(opts.pctId);
+    const barEl = document.getElementById(opts.barId);
+    const statusEl = document.getElementById(opts.statusId);
+    if (!pctEl || !barEl) return;
+
+    const card = barEl.closest('#split-group-progress-box > div');
+    const pct = parsePctFromText(pctEl.textContent) ?? parsePctFromBar(barEl) ?? 0;
+    const isComplete = pct >= 100;
+    const completeStr = isComplete ? 'true' : 'false';
+
+    if (card && card.dataset.kiwiComplete !== completeStr) {
+      card.dataset.kiwiComplete = completeStr;
+    }
+    pctEl.classList.toggle('kiwi-gold-text-100', isComplete);
+    applyBarStyle(barEl, pct);
+
+    // % 옆에 고정 위치 동적 키위 아이콘 삽입 (1회)
+    let icon = document.getElementById(opts.iconId);
+    if (!icon) {
+      const pctRow = pctEl.parentElement;
+      if (pctRow) {
+        icon = createDynamicKiwiSvg(opts.iconId, 28);
+        icon.id = opts.iconId;
+        const leftGroup = document.createElement('div');
+        leftGroup.style.display = 'inline-flex';
+        leftGroup.style.alignItems = 'center';
+        leftGroup.style.gap = '6px';
+        pctRow.insertBefore(leftGroup, pctEl);
+        leftGroup.appendChild(pctEl);
+        leftGroup.appendChild(icon);
+      }
+    }
+    if (icon && icon.dataset.kiwiPct !== String(pct)) {
+      icon.dataset.kiwiPct = String(pct);
+      icon.dataset.kiwiComplete = completeStr;
+      updateKiwiSvgColors(icon.querySelector('svg'), pct);
+    }
+
+    if (statusEl) {
+      if (isComplete) {
+        if (statusEl.textContent !== opts.completeLabel && !statusEl.dataset.origStatusText) {
+          statusEl.dataset.origStatusText = statusEl.textContent;
+        }
+        statusEl.classList.add('kiwi-gold-badge');
+        if (statusEl.textContent !== opts.completeLabel) {
+          statusEl.textContent = opts.completeLabel;
+        }
+      } else {
+        if (statusEl.classList.contains('kiwi-gold-badge')) {
+          statusEl.classList.remove('kiwi-gold-badge');
+          if (statusEl.textContent === opts.completeLabel && statusEl.dataset.origStatusText) {
+            statusEl.textContent = statusEl.dataset.origStatusText;
+          }
+          delete statusEl.dataset.origStatusText;
+        }
+      }
+    }
+  }
+
+  function syncSplitDashboard() {
+    syncSplitCard({
+      pctId: 'split-my-pct',
+      barId: 'split-my-bar',
+      statusId: 'split-my-status',
+      iconId: 'kiwi_split_my',
+      completeLabel: '골드키위 완주!'
+    });
+    syncSplitCard({
+      pctId: 'split-group-pct',
+      barId: 'split-group-bar',
+      statusId: 'split-group-status',
+      iconId: 'kiwi_split_group',
+      completeLabel: '전원 수확 완료!'
+    });
+  }
+
+  // 3) 팀원 리스트 달성도 ([id^="peer-card-"])
+  function syncPeerCards() {
+    const cards = document.querySelectorAll('[id^="peer-card-"]');
+    cards.forEach((card, idx) => {
+      const bar = card.querySelector('div.rounded-full.overflow-hidden > div');
+      const pctBadge = Array.from(card.querySelectorAll('span')).find((sp) => /^\d{1,3}%$/.test(sp.textContent.trim()));
+      const pct = parsePctFromText(pctBadge ? pctBadge.textContent : '') ?? parsePctFromBar(bar) ?? 0;
+      const isComplete = pct >= 100;
+      const completeStr = isComplete ? 'true' : 'false';
+
+      if (card.dataset.kiwiComplete !== completeStr) {
+        card.dataset.kiwiComplete = completeStr;
+      }
+      applyBarStyle(bar, pct);
+
+      if (pctBadge) {
+        if (isComplete) {
+          if (!pctBadge.dataset.origClass) {
+            pctBadge.dataset.origClass = pctBadge.className;
+          }
+          pctBadge.classList.add('kiwi-gold-badge');
+          pctBadge.classList.remove('bg-[#1E3E18]', 'text-white', 'bg-black/[0.06]', 'text-[#496240]');
+        } else if (pctBadge.classList.contains('kiwi-gold-badge')) {
+          if (pctBadge.dataset.origClass) {
+            pctBadge.className = pctBadge.dataset.origClass;
+            delete pctBadge.dataset.origClass;
+          } else {
+            pctBadge.classList.remove('kiwi-gold-badge');
+          }
+        }
+
+        let icon = card.querySelector('.kiwi-peer-dyn-icon');
+        if (!icon) {
+          const uid = `peer_${card.id || idx}_${idx}`;
+          icon = createDynamicKiwiSvg(uid, 18);
+          icon.classList.add('kiwi-peer-dyn-icon');
+          pctBadge.insertAdjacentElement('afterend', icon);
+        }
+        if (icon.dataset.kiwiPct !== String(pct)) {
+          icon.dataset.kiwiPct = String(pct);
+          icon.dataset.kiwiComplete = completeStr;
+          updateKiwiSvgColors(icon.querySelector('svg'), pct);
+        }
+      }
+    });
+  }
+
+  // 4) 팀원 프로필 모달 (#peer-profile-modal)
+  function syncPeerModal() {
+    const pctText = document.getElementById('peer-modal-progress-text');
+    const bar = document.getElementById('peer-modal-progress-bar');
+    if (!pctText || !bar) return;
+
+    const pct = parsePctFromText(pctText.textContent) ?? parsePctFromBar(bar) ?? 0;
+    const isComplete = pct >= 100;
+
+    pctText.classList.toggle('kiwi-gold-text-100', isComplete);
+    applyBarStyle(bar, pct);
+
+    let icon = document.getElementById('kiwi_peer_modal_icon');
+    if (!icon && pctText.parentElement) {
+      icon = createDynamicKiwiSvg('peer_modal', 20);
+      icon.id = 'kiwi_peer_modal_icon';
+      const wrap = document.createElement('span');
+      wrap.style.display = 'inline-flex';
+      wrap.style.alignItems = 'center';
+      wrap.style.gap = '4px';
+      pctText.parentElement.insertBefore(wrap, pctText);
+      wrap.appendChild(pctText);
+      wrap.appendChild(icon);
+    }
+    if (icon && icon.dataset.kiwiPct !== String(pct)) {
+      icon.dataset.kiwiPct = String(pct);
+      icon.dataset.kiwiComplete = isComplete ? 'true' : 'false';
+      updateKiwiSvgColors(icon.querySelector('svg'), pct);
+    }
+  }
+
+  let rafId = null;
+  let isApplying = false;
+
+  function applyAll() {
+    if (isApplying) return;
+    isApplying = true;
+    try {
+      syncSoloDashboard();
+      syncSplitDashboard();
+      syncPeerCards();
+      syncPeerModal();
+    } finally {
+      isApplying = false;
+    }
+  }
+
+  function scheduleApply() {
+    if (rafId !== null) return;
+    rafId = window.requestAnimationFrame(() => {
+      rafId = null;
+      applyAll();
+    });
+  }
+
+  function hookGlobalFn(fnName) {
+    const orig = window[fnName];
+    if (typeof orig !== 'function' || orig.__kiwiGoldHooked) return;
+    const wrapped = function () {
+      const result = orig.apply(this, arguments);
+      scheduleApply();
+      return result;
+    };
+    wrapped.__kiwiGoldHooked = true;
+    window[fnName] = wrapped;
+  }
+
+  function init() {
+    applyAll();
+
+    // 기존 렌더 함수 안전 래핑 (routine-v3.js 수정 없이 자동 동기화)
+    ['renderTodayRoutines', 'renderGroupMembers', 'updateGroupSplitDashboard', 'openPeerProfileModal'].forEach(hookGlobalFn);
+
+    // 텍스트/스타일 변화 감시 (중복 변경 방지 가드로 무한 루프 차단)
+    const observeIds = ['solo-progress-box', 'split-group-progress-box', 'group-members-list', 'peer-profile-modal'];
+    const observer = new MutationObserver(() => {
+      if (!isApplying) scheduleApply();
+    });
+    observeIds.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) {
+        observer.observe(el, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ['style']
+        });
+      }
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+
+  // 콘솔/외부 호출용 헬퍼 공개
+  window.KiwiGoldEvolution = {
+    refresh: applyAll,
+    getProgressColor,
+    getBarEdgeShadow,
+    getKiwiPalette,
+    getStageMeta,
+    updateKiwiSvgColors
+  };
+})();

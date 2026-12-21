@@ -48,12 +48,12 @@
       const iconUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(iconSvg);
       document.getElementById('apple-touch-icon').href = iconUrl;
       const manifest = {
-        name: '키위루틴 - 실시간 소그룹 루틴',
+        name: '키위루틴 - 실시간 그룹 초대 & 루틴',
         short_name: '키위루틴',
         start_url: window.location.pathname,
         display: 'standalone',
         background_color: '#F6FAF0',
-        theme_color: '#F6FAF0',
+        theme_color: '#EBF6DC',
         icons: [{ src: iconUrl, sizes: '512x512', type: 'image/svg+xml', purpose: 'any maskable' }]
       };
       const blob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
@@ -108,7 +108,7 @@
         const checks = readStoredJson('y40_group_member_checks', {});
         const cutoff = new Date();
         cutoff.setDate(cutoff.getDate() - 10);
-        const cutoffStr = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, '0')}-${String(cutoff.getDate()).padStart(2, '0')}`;
+        const cutoffStr = formatLocalDateKey(cutoff);
         Object.keys(checks).forEach(code => {
           Object.keys(checks[code] || {}).forEach(d => { if (d < cutoffStr) delete checks[code][d]; });
         });
@@ -160,6 +160,11 @@
         .replace(/'/g, '&#39;');
     }
 
+    // 인라인 onclick 문자열 안전 이스케이프 (전 파일 공용)
+    function escapeInlineArg(str) {
+      return escapeHtml(String(str ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+    }
+
     // 이미지 주소 검증: https/http, blob, 래스터 data:image 만 허용 (javascript:, svg data 등 차단)
     function sanitizeImageSrc(src) {
       const val = String(src || '').trim();
@@ -195,16 +200,124 @@
       }
     }
 
+    // 공용 이미지 압축 유틸 (auth.js / room.js / routine.js 공용)
+    function compressImageFile(file, maxSize = 720, quality = 0.75) {
+      return new Promise((resolve, reject) => {
+        if (!file) {
+          reject(new Error('이미지 파일이 없습니다.'));
+          return;
+        }
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('파일 읽기 실패'));
+        reader.onload = (e) => {
+          const img = new Image();
+          img.onerror = () => reject(new Error('이미지 디코딩 실패'));
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            let w = img.width;
+            let h = img.height;
+            if (w > maxSize || h > maxSize) {
+              if (w >= h) {
+                h = Math.round((h * maxSize) / w);
+                w = maxSize;
+              } else {
+                w = Math.round((w * maxSize) / h);
+                h = maxSize;
+              }
+            }
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              reject(new Error('이미지 처리 컨텍스트를 만들 수 없습니다.'));
+              return;
+            }
+            ctx.drawImage(img, 0, 0, w, h);
+            const dataUrl = canvas.toDataURL('image/jpeg', quality);
+            const fallbackBlobFromDataUrl = () => {
+              const bin = atob(dataUrl.split(',')[1] || '');
+              const arr = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+              return new Blob([arr], { type: 'image/jpeg' });
+            };
+            if (canvas.toBlob) {
+              canvas.toBlob((blob) => {
+                resolve({ blob: blob || fallbackBlobFromDataUrl(), dataUrl });
+              }, 'image/jpeg', quality);
+            } else {
+              resolve({ blob: fallbackBlobFromDataUrl(), dataUrl });
+            }
+          };
+          img.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    // 공용 이미지 Storage 업로드 (Base64 DB 직접 저장 폴백 제거)
+    async function uploadImageToStorage(file, options = {}) {
+      const {
+        prefix = 'img',
+        maxSize = 720,
+        quality = 0.75,
+        bucket = 'routine-photos',
+        validate = true
+      } = options;
+      if (!file) return { url: '', uploaded: false, error: '이미지 파일이 없습니다.' };
+      if (validate && typeof validateImageFile === 'function') {
+        const invalidMsg = validateImageFile(file);
+        if (invalidMsg) return { url: '', uploaded: false, error: invalidMsg };
+      }
+      if (!sb || !sb.storage) {
+        return { url: '', uploaded: false, error: '서버 스토리지에 연결할 수 없어 사진을 업로드할 수 없습니다.' };
+      }
+      let blob = null;
+      try {
+        const compressed = await compressImageFile(file, maxSize, quality);
+        blob = compressed?.blob || null;
+      } catch (e) {
+        console.warn('이미지 압축 실패:', e);
+        return { url: '', uploaded: false, error: '이미지를 처리하는 중 오류가 발생했습니다.' };
+      }
+      if (!blob) {
+        return { url: '', uploaded: false, error: '이미지 데이터를 만들 수 없습니다.' };
+      }
+      try {
+        const fileName = `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.jpg`;
+        const { error } = await sb.storage.from(bucket).upload(fileName, blob, { contentType: 'image/jpeg' });
+        if (error) {
+          console.warn('Storage 업로드 오류:', error.message || error);
+          return { url: '', uploaded: false, error: error.message || '사진 업로드에 실패했습니다.' };
+        }
+        const { data } = sb.storage.from(bucket).getPublicUrl(fileName);
+        const publicUrl = sanitizeImageSrc(data?.publicUrl || '');
+        if (!publicUrl) {
+          return { url: '', uploaded: false, error: '업로드된 사진 주소를 확인할 수 없습니다.' };
+        }
+        return { url: publicUrl, uploaded: true, error: '' };
+      } catch (e) {
+        console.warn('Storage 업로드 예외:', e);
+        return { url: '', uploaded: false, error: '사진 업로드 중 네트워크 오류가 발생했습니다.' };
+      }
+    }
+
+    // 로컬 날짜 기준 YYYY-MM-DD 포맷 (전 파일 공용)
+    function formatLocalDateKey(dateObj = new Date()) {
+      const d = dateObj instanceof Date ? dateObj : new Date(dateObj);
+      if (Number.isNaN(d.getTime())) return '';
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+
     function toLocalDateStr(isoOrDateStr) {
       if (!isoOrDateStr) return '';
       const str = String(isoOrDateStr).trim();
       if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
       const parsed = new Date(str);
       if (Number.isNaN(parsed.getTime())) return str.slice(0, 10);
-      const y = parsed.getFullYear();
-      const m = String(parsed.getMonth() + 1).padStart(2, '0');
-      const d = String(parsed.getDate()).padStart(2, '0');
-      return `${y}-${m}-${d}`;
+      return formatLocalDateKey(parsed);
     }
 
     // ================= 비밀번호 해시 (평문 저장·비교 제거) =================
@@ -300,9 +413,13 @@
       return entry.date === getTodayStr() ? entry.items : null;
     }
 
-    function safeConfigInlineArg(str) {
-      if (typeof escapeInlineArg === 'function') return escapeInlineArg(str);
-      return escapeHtml(String(str ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+    // 멤버 상태 문구에서 한 줄 각오 접두어만 안전하게 추출 (각오 내 '·' 문자 보존, room.js / routine.js 공용)
+    function extractMemberBioPrefix(statusText) {
+      const raw = String(statusText || '').trim();
+      if (!raw) return '';
+      // 끝부분의 "· 4/4 루틴 완료" 또는 "4/4 완료" 패턴만 제거해 한 줄 각오 보존
+      const cleaned = raw.replace(/\s*·?\s*\d+\s*\/\s*\d+\s*(?:루틴\s*)?완료\s*$/, '').trim();
+      return cleaned ? `${cleaned} · ` : '';
     }
 
     function normalize6DigitCode(raw) {
@@ -315,11 +432,7 @@
     }
 
     function getTodayStr() {
-      const now = new Date();
-      const y = now.getFullYear();
-      const m = String(now.getMonth() + 1).padStart(2, '0');
-      const d = String(now.getDate()).padStart(2, '0');
-      return `${y}-${m}-${d}`;
+      return formatLocalDateKey(new Date());
     }
 
     function getWeekLabel(dateStr) {
@@ -495,8 +608,16 @@
         }
       } else if (sb && targetRoom?.code) {
         try {
-          await sb.from('groups').update({ is_plus: flag }).eq('invite_code', targetRoom.code);
-        } catch (e) {}
+          const { error } = await sb.from('groups').update({ is_plus: flag }).eq('invite_code', targetRoom.code);
+          if (error) {
+            console.warn('방 PLUS 상태 DB 동기화 오류:', error.message);
+            if (!silent) showToast('⚠️ 서버 방 정원 동기화 중 오류가 발생했습니다. 다시 시도해 주세요.');
+            return false;
+          }
+        } catch (e) {
+          console.warn('방 PLUS 동기화 예외:', e);
+          return false;
+        }
       }
       if (activeRoomChannel && !isInLobbyHome && targetRoom?.code === currentGroup.code) {
         try {
@@ -737,7 +858,7 @@
     (function pruneOldGroupMemberChecks() {
       const cutoff = new Date();
       cutoff.setDate(cutoff.getDate() - 30);
-      const cutoffStr = toLocalDateStr(cutoff.toISOString());
+      const cutoffStr = formatLocalDateKey(cutoff);
       let changed = false;
       Object.keys(groupMemberChecks).forEach(code => {
         const byDate = groupMemberChecks[code];
@@ -750,7 +871,7 @@
     function getYesterdayStr() {
       const d = new Date();
       d.setDate(d.getDate() - 1);
-      return toLocalDateStr(d.toISOString());
+      return formatLocalDateKey(d);
     }
 
     // 고정 방 루틴의 '내 연속 달성일' 계산: 어제 완료했다면 어제 연속일, 아니면 0
@@ -1104,7 +1225,7 @@
         const periodDetail = pStatus.hasPeriod
           ? `${pStatus.rangeText ? `${escapeHtml(pStatus.rangeText)} ` : ''}${pStatus.badgeText ? `<span class="bg-[#84CC16] text-[#142F10] px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold">${escapeHtml(pStatus.badgeText)}</span>` : ''}`
           : '기간 없이 계속 진행';
-        bar.className = 'rounded-2xl px-3 py-2.5 bg-[#EBF6DC] border border-[#C8E2AA] text-[#142F10] flex items-center justify-between gap-2 shadow-2xs';
+        bar.className = 'rounded-2xl px-3 py-2.5 bg-[#EBF6DC] border border-[#C8E2AA] text-[#142F10] flex items-center justify-between gap-2 shadow-sm';
         bar.innerHTML = `
           <div class="min-w-0">
             <p class="text-[12.5px] font-extrabold leading-snug break-keep text-pretty">🔒 ${periodLabel}${hostChip}</p>
@@ -1150,30 +1271,32 @@
       if (isInLobbyHome) {
         if (soloBox) soloBox.classList.remove('hidden');
         if (splitBox) splitBox.classList.add('hidden');
-        lobbySec.classList.remove('hidden');
-        roomSec.classList.add('hidden');
-        headerHomeBtn.classList.add('hidden');
+        if (lobbySec) lobbySec.classList.remove('hidden');
+        if (roomSec) roomSec.classList.add('hidden');
+        if (headerHomeBtn) headerHomeBtn.classList.add('hidden');
         if (headerRoomAvatar) headerRoomAvatar.classList.add('hidden');
-        headerBrandIcon.classList.remove('hidden');
-        routineHomeBtn.classList.add('hidden');
+        if (headerBrandIcon) headerBrandIcon.classList.remove('hidden');
+        if (routineHomeBtn) routineHomeBtn.classList.add('hidden');
         if (modeBadge) modeBadge.classList.add('hidden');
         if (secHeading) secHeading.textContent = '나의 오늘 루틴';
         if (addRoutineBtn) addRoutineBtn.classList.remove('hidden');
-        dashSub.classList.remove('hidden');
-        dashSub.textContent = '나만의 핵심 루틴을 관리하고, 아래 참여 중인 그룹 방을 선택해 입장하세요.';
+        if (dashSub) {
+          dashSub.classList.remove('hidden');
+          dashSub.textContent = '나만의 핵심 루틴을 관리하고, 아래 참여 중인 그룹 방을 선택해 입장하세요.';
+        }
       } else {
         if (soloBox) soloBox.classList.add('hidden');
         if (splitBox) splitBox.classList.remove('hidden');
-        lobbySec.classList.add('hidden');
-        roomSec.classList.remove('hidden');
-        headerHomeBtn.classList.remove('hidden');
-        headerBrandIcon.classList.add('hidden');
+        if (lobbySec) lobbySec.classList.add('hidden');
+        if (roomSec) roomSec.classList.remove('hidden');
+        if (headerHomeBtn) headerHomeBtn.classList.remove('hidden');
+        if (headerBrandIcon) headerBrandIcon.classList.add('hidden');
         if (headerRoomAvatar) {
           headerRoomAvatar.classList.remove('hidden');
           headerRoomAvatar.innerHTML = renderRoomAvatarInnerHtml(currentGroup.avatar);
         }
-        routineHomeBtn.classList.remove('hidden');
-        dashSub.classList.add('hidden');
+        if (routineHomeBtn) routineHomeBtn.classList.remove('hidden');
+        if (dashSub) dashSub.classList.add('hidden');
         if (isViewingFixedGroupRoom()) {
           const isHost = isCurrentRoomHost();
           if (modeBadge) {
@@ -1215,7 +1338,7 @@
         const isFixed = isFixedRoutineActiveNow(room);
         const isScheduled = isFixedRoutineScheduled(room);
         const modeTag = isFixed
-          ? '<span class="text-[9.5px] font-extrabold bg-[#266B12]/12 text-[#1B500B] px-1.5 py-0.5 rounded shrink-0">🔒 고정</span>'
+          ? '<span class="text-[9.5px] font-extrabold bg-[#266B12]/[0.12] text-[#1B500B] px-1.5 py-0.5 rounded shrink-0">🔒 고정</span>'
           : isScheduled
             ? '<span class="text-[9.5px] font-extrabold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded shrink-0">⏳ 고정 예약</span>'
             : '<span class="text-[9.5px] font-extrabold bg-black/[0.06] text-[#2B4724] px-1.5 py-0.5 rounded shrink-0">👤 개인</span>';
@@ -1223,7 +1346,7 @@
           ? '<span class="text-[9px] font-extrabold bg-[#142F10] text-[#BEF264] px-1.5 py-0.5 rounded shrink-0">6명</span>'
           : '';
         return `
-        <div onclick="enterSavedRoom('${safeConfigInlineArg(room.code)}')" class="p-3 rounded-2xl bg-[#F6FAF0] hover:bg-[#EBF6DC] border border-black/[0.07] flex items-center justify-between gap-2 cursor-pointer transition group">
+        <div onclick="enterSavedRoom('${escapeInlineArg(room.code)}')" class="p-3 rounded-2xl bg-[#F6FAF0] hover:bg-[#EBF6DC] border border-black/[0.07] flex items-center justify-between gap-2 cursor-pointer transition group">
           <div class="flex items-center gap-2.5 min-w-0 flex-1">
             <div class="w-10 h-10 rounded-xl bg-[#142F10] text-white flex items-center justify-center text-lg overflow-hidden shrink-0 border border-black/10">
               ${renderRoomAvatarInnerHtml(room.avatar || getRoomAvatar(room.code, '🥝'))}
@@ -1239,7 +1362,7 @@
           </div>
           <div class="flex items-center gap-1 shrink-0">
             <span class="primary-dark-btn px-2.5 py-1.5 text-[10.5px] font-extrabold rounded-lg whitespace-nowrap">입장 →</span>
-            <button type="button" onclick="removeSavedRoom('${safeConfigInlineArg(room.code)}', event)" class="p-1.5 text-[#4E6445] hover:text-rose-500 rounded-lg" title="목록에서 방 나가기">
+            <button type="button" onclick="removeSavedRoom('${escapeInlineArg(room.code)}', event)" class="p-1.5 text-[#4E6445] hover:text-rose-500 rounded-lg" title="목록에서 방 나가기">
               <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
             </button>
           </div>
@@ -1329,7 +1452,7 @@
       // 60일 지난 기록은 정리
       const cutoff = new Date();
       cutoff.setDate(cutoff.getDate() - 60);
-      const cutoffStr = toLocalDateStr(cutoff.toISOString());
+      const cutoffStr = formatLocalDateKey(cutoff);
       Object.keys(out).forEach(code => {
         Object.keys(out[code]).forEach(d => { if (d < cutoffStr) delete out[code][d]; });
       });

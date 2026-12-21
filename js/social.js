@@ -1,16 +1,4 @@
 // ================= C & D & E. 상대방 프로필 상세 보기, 친구 요청(수락/거절) & 실시간 1:1 메시지 =================
-function safeSocialInlineArg(str) {
-  if (typeof escapeInlineArg === 'function') return escapeInlineArg(str);
-  return escapeHtml(String(str ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
-}
-
-function getEffectiveMaxRoomCapacity() {
-  if (typeof getMaxRoomCapacity === 'function') {
-    return getMaxRoomCapacity(currentGroup);
-  }
-  return (currentGroup?.isPlus || currentGroup?.is_plus) ? 6 : 3;
-}
-
 function isFriend(nickname) {
   return friendsList.some(f => f.nickname === nickname);
 }
@@ -48,27 +36,44 @@ function updateFriendNotificationBadge() {
 
 // Supabase friend_requests 테이블과 동기화 (테이블 미생성 시에도 오류 없이 실시간 브로드캐스트로 정상 작동)
 async function syncFriendRequestsFromSupabase() {
-  if (!sb || !currentMember.nickname || currentMember.nickname === '게스트') return;
-  const myNick = currentMember.nickname;
+  const myNick = (currentMember.nickname || '').trim();
+  if (!sb || !myNick || myNick === '게스트') return;
   try {
-    // 1) 나에게 온 대기 중(pending) 요청 조회
+    let friendsChanged = false;
+
+    // 1) 나에게 온 대기 중(pending) · 이미 수락한(accepted) 요청 조회
     const { data: incoming, error: inErr } = await sb
       .from('friend_requests')
       .select('*')
       .eq('to_nickname', myNick)
-      .eq('status', 'pending')
+      .in('status', ['pending', 'accepted'])
       .order('created_at', { ascending: false });
+
+    if (myNick !== (currentMember.nickname || '').trim()) return;
 
     if (!inErr && Array.isArray(incoming)) {
       incoming.forEach(row => {
-        if (!isFriend(row.from_nickname) && !hasIncomingFriendRequest(row.from_nickname)) {
-          receivedFriendRequests.unshift({
-            id: row.id,
-            nickname: row.from_nickname,
-            avatar: row.from_avatar || '🙋🏻‍♂️',
-            bio: row.from_bio || '',
-            requestedAt: row.created_at || new Date().toISOString()
-          });
+        if (row.status === 'accepted') {
+          receivedFriendRequests = receivedFriendRequests.filter(r => r.nickname !== row.from_nickname);
+          if (!isFriend(row.from_nickname)) {
+            friendsList.push({
+              nickname: row.from_nickname,
+              avatar: row.from_avatar || '🙋🏻‍♂️',
+              bio: row.from_bio || '',
+              addedAt: new Date().toISOString()
+            });
+            friendsChanged = true;
+          }
+        } else if (row.status === 'pending') {
+          if (!isFriend(row.from_nickname) && !hasIncomingFriendRequest(row.from_nickname)) {
+            receivedFriendRequests.unshift({
+              id: row.id,
+              nickname: row.from_nickname,
+              avatar: row.from_avatar || '🙋🏻‍♂️',
+              bio: row.from_bio || '',
+              requestedAt: row.created_at || new Date().toISOString()
+            });
+          }
         }
       });
     }
@@ -80,8 +85,9 @@ async function syncFriendRequestsFromSupabase() {
       .eq('from_nickname', myNick)
       .order('created_at', { ascending: false });
 
+    if (myNick !== (currentMember.nickname || '').trim()) return;
+
     if (!outErr && Array.isArray(outgoing)) {
-      let friendsChanged = false;
       outgoing.forEach(row => {
         if (row.status === 'accepted') {
           sentFriendRequests = sentFriendRequests.filter(r => r.nickname !== row.to_nickname);
@@ -108,8 +114,9 @@ async function syncFriendRequestsFromSupabase() {
           }
         }
       });
-      if (friendsChanged) saveFriendsList();
     }
+
+    if (friendsChanged) saveFriendsList();
     saveFriendRequestsState();
     renderFriendsListModal();
     if (typeof renderGroupMembers === 'function') renderGroupMembers();
@@ -236,6 +243,7 @@ async function fetchPendingInboxSignals() {
       .eq('to_nickname', myNick)
       .order('created_at', { ascending: true })
       .limit(200);
+    if (myNick !== (currentMember.nickname || '').trim()) return;
     if (error) {
       if (String(error.code) === '42P01' || String(error.code) === 'PGRST205' || /does not exist|not find/i.test(error.message || '')) {
         inboxTableAvailable = false;
@@ -243,9 +251,20 @@ async function fetchPendingInboxSignals() {
       return;
     }
     if (!Array.isArray(data) || data.length === 0) return;
-    data.forEach(row => handleSocialEvent(row.event, { ...(row.payload || {}), msgId: row.msg_id || row.payload?.msgId }, true));
-    const ids = data.map(r => r.id).filter(Boolean);
-    if (ids.length > 0) await sb.from('kiwi_inbox').delete().in('id', ids);
+
+    // 실제로 처리 완료된 행만 서버 보관함에서 삭제 (친구 동기화 전 DM 유실 방지)
+    const handledIds = [];
+    data.forEach(row => {
+      const handled = handleSocialEvent(
+        row.event,
+        { ...(row.payload || {}), msgId: row.msg_id || row.payload?.msgId },
+        true
+      );
+      if (handled && row.id) handledIds.push(row.id);
+    });
+    if (handledIds.length > 0) {
+      await sb.from('kiwi_inbox').delete().in('id', handledIds);
+    }
   } catch (e) {}
 }
 
@@ -379,12 +398,12 @@ function renderPeerRoutineDetails(target, overrideItems = null) {
   const doneCnt = sorted.filter(r => r.completed).length;
   if (countEl) countEl.textContent = `${doneCnt}/${sorted.length}개 달성`;
 
-  const safeIdArg = safeSocialInlineArg(target.id);
-  const safeNickArg = safeSocialInlineArg(target.nickname);
+  const safeIdArg = escapeInlineArg(target.id);
+  const safeNickArg = escapeInlineArg(target.nickname);
 
   listEl.innerHTML = sorted.map(r => {
     const isDone = Boolean(r.completed);
-    const safeTitleArg = safeSocialInlineArg(r.title);
+    const safeTitleArg = escapeInlineArg(r.title);
     const statusBadge = r.restProtected
       ? '<span class="text-[9px] font-extrabold bg-[#1E3E18] text-white px-1.5 py-0.5 rounded-md shrink-0">🌴 휴식</span>'
       : isDone
@@ -737,8 +756,7 @@ function openFriendsListModal() {
   backToFriendsDirectory();
   document.getElementById('friends-list-modal')?.classList.remove('hidden');
   maybeRequestNotificationPermission();
-  syncFriendRequestsFromSupabase();
-  fetchPendingInboxSignals();
+  ensureDmChannelAndSync();
   if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
@@ -767,7 +785,7 @@ function renderFriendsListModal() {
       if (rInvCount) rInvCount.textContent = String(receivedRoomInvites.length);
       rInvList.innerHTML = receivedRoomInvites.map(inv => {
         const expired = isRoomInviteExpired(inv);
-        const safeInvId = safeSocialInlineArg(inv.id);
+        const safeInvId = escapeInlineArg(inv.id);
         return `
           <div class="p-2.5 rounded-xl bg-white border border-rose-500/20 flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0 flex-1">
@@ -801,7 +819,7 @@ function renderFriendsListModal() {
       inBox.classList.remove('hidden');
       if (inCount) inCount.textContent = String(receivedFriendRequests.length);
       inList.innerHTML = receivedFriendRequests.map(req => {
-        const safeNickArg = safeSocialInlineArg(req.nickname);
+        const safeNickArg = escapeInlineArg(req.nickname);
         return `
           <div class="p-2 rounded-xl bg-white border border-[#327D1A]/25 flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0 flex-1">
@@ -832,7 +850,7 @@ function renderFriendsListModal() {
       outBox.classList.remove('hidden');
       if (outCount) outCount.textContent = String(sentFriendRequests.length);
       outList.innerHTML = sentFriendRequests.map(req => {
-        const safeNickArg = safeSocialInlineArg(req.nickname);
+        const safeNickArg = escapeInlineArg(req.nickname);
         return `
           <div class="p-2 rounded-xl bg-white border border-black/[0.06] flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0 flex-1">
@@ -871,7 +889,7 @@ function renderFriendsListModal() {
     const lastMsgText = msgs.length > 0
       ? `💬 ${msgs[msgs.length - 1].text}`
       : (activeMember ? `🟢 방 참여중 · ${activeProg}%` : (f.bio || '1:1 메시지 가능'));
-    const safeNickArg = safeSocialInlineArg(f.nickname);
+    const safeNickArg = escapeInlineArg(f.nickname);
     return `
       <div class="p-2.5 rounded-2xl bg-[#F6FAF0] border border-black/[0.06] flex items-center justify-between gap-2">
         <div class="flex items-center gap-2.5 min-w-0 flex-1">
@@ -929,14 +947,17 @@ function renderDmChatMessages() {
 
 // 실시간(broadcast)과 서버 보관함에서 온 신호를 같은 로직으로 처리 (msgId로 중복 처리 방지)
 function handleSocialEvent(eventName, payload, fromInbox = false) {
-  if (!payload) return;
+  if (!payload) return true;
   const myNick = (currentMember.nickname || '').trim();
-  if ((payload.to || '').trim() !== myNick) return;
-  if (payload.msgId && !markInboxSeen(payload.msgId)) return;
+  if ((payload.to || '').trim() !== myNick) return false;
+  if (payload.msgId && inboxSeenIds.includes(payload.msgId)) return true;
 
   if (eventName === 'direct_msg') {
     const sender = payload.from;
-    if (!isFriend(sender)) return;
+    if (!sender) return true;
+    // 친구 목록 동기화 전일 수 있으므로 읽음·삭제 처리하지 않고 보류
+    if (!isFriend(sender)) return false;
+    if (payload.msgId && !markInboxSeen(payload.msgId)) return true;
     if (!dmMessages[sender]) dmMessages[sender] = [];
     dmMessages[sender].push({
       sender,
@@ -952,11 +973,14 @@ function handleSocialEvent(eventName, payload, fromInbox = false) {
       updateFriendNotificationBadge();
       showToast(fromInbox ? `💬 ${sender}님이 보낸 메시지가 도착해 있어요.` : `💬 ${sender}: ${payload.text}`);
     }
-    return;
+    return true;
   }
+
+  if (payload.msgId && !markInboxSeen(payload.msgId)) return true;
+
   if (eventName === 'friend_request') {
     const fromNick = payload.from;
-    if (isFriend(fromNick) || hasIncomingFriendRequest(fromNick)) return;
+    if (isFriend(fromNick) || hasIncomingFriendRequest(fromNick)) return true;
     receivedFriendRequests.unshift({
       nickname: fromNick,
       avatar: payload.avatar || '🙋🏻‍♂️',
@@ -967,7 +991,7 @@ function handleSocialEvent(eventName, payload, fromInbox = false) {
     refreshPeerFriendButton();
     renderFriendsListModal();
     showToast(`📩 '${fromNick}'님이 친구 요청을 보냈어요. 상단 ★ 친구 목록에서 수락하거나 거절할 수 있어요.`);
-    return;
+    return true;
   }
   if (eventName === 'friend_request_accept') {
     const accepter = payload.from;
@@ -986,21 +1010,21 @@ function handleSocialEvent(eventName, payload, fromInbox = false) {
     renderFriendsListModal();
     if (typeof renderGroupMembers === 'function') renderGroupMembers();
     showToast(`🎉 '${accepter}'님이 친구 요청을 수락했습니다!`);
-    return;
+    return true;
   }
   if (eventName === 'friend_request_reject') {
     sentFriendRequests = sentFriendRequests.filter(r => r.nickname !== payload.from);
     saveFriendRequestsState();
     refreshPeerFriendButton();
     renderFriendsListModal();
-    return;
+    return true;
   }
   if (eventName === 'friend_request_cancel') {
     receivedFriendRequests = receivedFriendRequests.filter(r => r.nickname !== payload.from);
     saveFriendRequestsState();
     refreshPeerFriendButton();
     renderFriendsListModal();
-    return;
+    return true;
   }
   if (eventName === 'friend_remove') {
     friendsList = friendsList.filter(f => f.nickname !== payload.from);
@@ -1008,14 +1032,14 @@ function handleSocialEvent(eventName, payload, fromInbox = false) {
     refreshPeerFriendButton();
     renderFriendsListModal();
     if (typeof renderGroupMembers === 'function') renderGroupMembers();
-    return;
+    return true;
   }
   if (eventName === 'room_invite') {
     handleIncomingRoomInvite(payload);
-    return;
+    return true;
   }
   if (eventName === 'room_invite_accepted') {
-    if (!payload.roomCode || !payload.accepter) return;
+    if (!payload.roomCode || !payload.accepter) return true;
     sentRoomInvites = sentRoomInvites.filter(
       i => !(i.roomCode === payload.roomCode && i.to === payload.accepter)
     );
@@ -1024,7 +1048,9 @@ function handleSocialEvent(eventName, payload, fromInbox = false) {
     if (sheet && !sheet.classList.contains('hidden')) {
       renderRoomInviteFriendsList();
     }
+    return true;
   }
+  return true;
 }
 
 const SOCIAL_EVENT_NAMES = [
@@ -1032,22 +1058,91 @@ const SOCIAL_EVENT_NAMES = [
   'friend_request_cancel', 'friend_remove', 'room_invite', 'room_invite_accepted'
 ];
 
+let activeSocialSyncPromise = null;
+let queuedSocialSync = false;
+
+// 친구 목록 동기화가 끝난 뒤 보관함(DM·초대)을 조회하도록 순서 보장 + 중복 호출 병합
+async function syncSocialState() {
+  const myNick = (currentMember.nickname || '').trim();
+  if (!sb || !myNick || myNick === '게스트') return;
+  if (activeSocialSyncPromise) {
+    queuedSocialSync = true;
+    return activeSocialSyncPromise;
+  }
+  activeSocialSyncPromise = (async () => {
+    try {
+      do {
+        queuedSocialSync = false;
+        const syncNick = (currentMember.nickname || '').trim();
+        if (!syncNick || syncNick === '게스트') break;
+        await syncFriendRequestsFromSupabase();
+        if (syncNick !== (currentMember.nickname || '').trim()) {
+          queuedSocialSync = true;
+          continue;
+        }
+        await fetchPendingInboxSignals();
+      } while (queuedSocialSync);
+    } finally {
+      activeSocialSyncPromise = null;
+    }
+  })();
+  return activeSocialSyncPromise;
+}
+
+// 끊긴 실시간 DM 채널을 다시 구독하고 보관함까지 함께 동기화
+function ensureDmChannelAndSync() {
+  const myNick = (currentMember.nickname || '').trim();
+  if (!sb || !myNick || myNick === '게스트') return;
+  const isChannelDead = !dmChannel || (dmChannel.state && dmChannel.state !== 'joined' && dmChannel.state !== 'joining');
+  if (window.__kiwiDmChannelNeedsRefresh || isChannelDead) {
+    initRealtimeDmChannel();
+  } else {
+    syncSocialState();
+  }
+}
+
 function initRealtimeDmChannel() {
   updateFriendNotificationBadge();
   if (dmChannel && sb) {
     try { sb.removeChannel(dmChannel); } catch (e) {}
   }
   dmChannel = null;
-  if (!sb || !currentMember.nickname || currentMember.nickname === '게스트') return;
-  dmChannel = sb.channel(`y40_dm_${currentMember.nickname}`);
+  window.__kiwiDmChannelNeedsRefresh = false;
+  const myNick = (currentMember.nickname || '').trim();
+  if (!sb || !myNick || myNick === '게스트') return;
+  const channel = sb.channel(`y40_dm_${myNick}`);
+  dmChannel = channel;
   SOCIAL_EVENT_NAMES.forEach(eventName => {
-    dmChannel.on('broadcast', { event: eventName }, ({ payload }) => handleSocialEvent(eventName, payload, false));
+    channel.on('broadcast', { event: eventName }, ({ payload }) => {
+      if (dmChannel !== channel) return;
+      handleSocialEvent(eventName, payload, false);
+    });
   });
-  dmChannel.subscribe();
+  channel.subscribe((status) => {
+    if (dmChannel !== channel) return;
+    if (status === 'SUBSCRIBED') {
+      if (window.__kiwiDmChannelNeedsRefresh) {
+        window.__kiwiDmChannelNeedsRefresh = false;
+        syncSocialState();
+      }
+    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+      window.__kiwiDmChannelNeedsRefresh = true;
+    }
+  });
 
-  // 로그인/초기화 시 DB 대기 요청 + 오프라인 동안 쌓인 DM·초대 동기화
-  syncFriendRequestsFromSupabase();
-  fetchPendingInboxSignals();
+  if (!window.__kiwiDmNetworkListenersBound) {
+    window.__kiwiDmNetworkListenersBound = true;
+    const refreshSocialState = () => {
+      if (!document.hidden) ensureDmChannelAndSync();
+    };
+    window.addEventListener('online', refreshSocialState);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) refreshSocialState();
+    });
+  }
+
+  // 로그인/초기화 시 친구 목록 먼저 동기화한 뒤 오프라인 DM·초대 조회
+  syncSocialState();
 }
 
 async function sendDirectMessage(event) {
@@ -1162,7 +1257,7 @@ function openRoomInviteBottomSheet() {
 
 // 이번에 더 초대할 수 있는 인원 = 정원 - 현재 인원
 function getRemainingInviteSlots() {
-  return Math.max(0, getEffectiveMaxRoomCapacity() - membersList.length);
+  return Math.max(0, getMaxRoomCapacity(currentGroup) - membersList.length);
 }
 
 function closeRoomInviteBottomSheet() {
@@ -1181,7 +1276,7 @@ function setInviteSheetFilter(mode, btn) {
 }
 
 function getInviteFriendStatusItems() {
-  const maxCap = getEffectiveMaxRoomCapacity();
+  const maxCap = getMaxRoomCapacity(currentGroup);
   const roomFull = membersList.length >= maxCap;
   return friendsList.map(f => {
     const cleanNick = (f.nickname || '').trim();
@@ -1216,7 +1311,7 @@ function renderRoomInviteFriendsList() {
   const capInfo = document.getElementById('invite-sheet-capacity-info');
   if (!container) return;
 
-  const maxCap = getEffectiveMaxRoomCapacity();
+  const maxCap = getMaxRoomCapacity(currentGroup);
   if (capInfo) {
     capInfo.textContent = `현재 인원 ${membersList.length}/${maxCap}명${maxCap === 6 ? ' (PLUS)' : ''} · 여러 명을 선택해 한 번에 초대하세요`;
   }
@@ -1251,7 +1346,7 @@ function renderRoomInviteFriendsList() {
     container.innerHTML = visibleItems.map(({ friend, alreadyMember, pendingInvite, cooldownMs, roomFull, isDisabled }) => {
       const nick = friend.nickname;
       const checked = selectedInviteFriendNicks.has(nick);
-      const safeNickArg = safeSocialInlineArg(nick);
+      const safeNickArg = escapeInlineArg(nick);
       let statusControlHtml = '';
 
       if (alreadyMember) {
@@ -1312,7 +1407,7 @@ async function sendBatchRoomInvites() {
   }
   if (selectedInviteFriendNicks.size === 0) return;
 
-  const maxCap = getEffectiveMaxRoomCapacity();
+  const maxCap = getMaxRoomCapacity(currentGroup);
   const slots = getRemainingInviteSlots();
   if (slots <= 0) {
     showToast(`🚫 정원 마감! 현재 방 인원이 최대 ${maxCap}명에 도달했습니다.`);
@@ -1423,7 +1518,7 @@ function renderReceivedRoomInvitesList() {
     const timeText = inv.createdAt
       ? new Date(inv.createdAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
       : '';
-    const safeInvId = safeSocialInlineArg(inv.id);
+    const safeInvId = escapeInlineArg(inv.id);
 
     return `
       <div class="p-3.5 rounded-2xl border ${expired ? 'bg-neutral-50 border-black/[0.06] opacity-70' : 'bg-[#F6FAF0] border-black/[0.08]'} space-y-2.5">
